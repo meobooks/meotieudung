@@ -588,7 +588,7 @@ function entriesWhere(ok){
   (S.debts||[]).forEach(function(d){
     if((d.dir||"owe")!=="owe") return;
     (d.payments||[]).forEach(function(p){
-      if(p.date&&ok(p.date)) a.push({id:"pay:"+d.id+":"+p.id,type:"expense",date:p.date,cat:"",amount:p.amount,note:p.note||"",dwho:d.who});
+      if(p.date&&ok(p.date)) a.push({id:"pay:"+d.id+":"+p.id,type:"expense",date:p.date,cat:p.cat||"",amount:p.amount,note:p.note||"",dwho:d.who});
     });
   });
   ((S.sav&&S.sav.txs)||[]).forEach(function(t){
@@ -639,7 +639,7 @@ function summary(){
   monthCats().forEach(function(c){byCat[c.id]=0});
   es.forEach(function(e){
     if(e.type==="income"){inc+=e.amount;bySrc[e.cat]=(bySrc[e.cat]||0)+e.amount}
-    else{ if(e.bor) return; exp+=e.amount; if(!e.dwho&&!e.svback) byCat[e.cat]=(byCat[e.cat]||0)+e.amount; byWeek[weekOf(e.date)-1]+=e.amount }
+    else{ if(e.bor) return; exp+=e.amount; if(e.cat&&!e.svback) byCat[e.cat]=(byCat[e.cat]||0)+e.amount; byWeek[weekOf(e.date)-1]+=e.amount }
   });
   return {es:es,inc:inc,exp:exp,bySrc:bySrc,byCat:byCat,byWeek:byWeek};
 }
@@ -913,6 +913,7 @@ function planSpent(p){
     var e=S.entries[id]; if(e.type==="income"||!e.date||e.date<p.from||e.date>p.to||(S.monthly._borrow&&S.monthly._borrow[id])) return;
     by[e.cat]=(by[e.cat]||0)+e.amount; tot+=e.amount;
   });
+  (S.debts||[]).forEach(function(d){ if((d.dir||"owe")!=="owe") return; (d.payments||[]).forEach(function(x){ if(!x.cat||!x.date||x.date<p.from||x.date>p.to) return; by[x.cat]=(by[x.cat]||0)+x.amount; tot+=x.amount; }); });
   return {by:by,tot:tot};
 }
 function planStatus(p){
@@ -1301,22 +1302,26 @@ var PF=null;
 function openPayForm(id){
   var d=debtById(id); if(!d) return;
   PF={id:id,amount:Math.max(0,d.total-paidOf(d)),date:todayStr(),note:""};
+  var tn=monthCats().filter(function(c){return nrm(c.name).indexOf("tra no")>=0})[0];
+  var pcat=tn?tn.id:"";
   var owe=d.dir!=="lent", left=PF.amount;
   var h='<h3>'+(owe?"Trả nợ cho ":"Thu về từ ")+esc(d.who)+'</h3><div class="hint" style="margin:-6px 0 6px">Còn lại: <b>'+money(left)+'</b></div>';
   h+='<label class="f">Số tiền</label><input id="pa" class="in amt" inputmode="text" autocomplete="off" placeholder="vd: 500k" value="'+fmt.format(left)+'"><div class="chips" style="margin-top:8px"><button type="button" class="chip" id="pall">'+(owe?"Trả hết":"Thu hết")+'</button></div><div class="hint" id="ph">= '+money(left)+'</div>';
+  h+='<label class="f">Trừ vào mục ngân sách</label><div class="chips" id="pcat">'+monthCats().map(function(c){return '<button type="button" class="chip '+(pcat===c.id?"on":"")+'" data-c="'+esc(c.id)+'"><span class="dot" style="background:'+esc(c.color)+'"></span>'+esc(c.name)+'</button>'}).join("")+'<button type="button" class="chip '+(!pcat?"on":"")+'" data-c="">Không thuộc mục nào</button></div>';
   h+='<label class="f">Ngày</label><input id="pd" type="date" class="in" value="'+esc(PF.date)+'">';
   h+='<label class="f">Ghi chú</label><input id="pn" class="in" placeholder="Không bắt buộc">';
   h+='<div class="actions"><button class="btn soft" id="pcancel">Huỷ</button><button class="btn" id="psave">Lưu</button></div>';
   $("#sheet").innerHTML=h; $("#modal").classList.add("on");
   $("#pa").addEventListener("input",function(){var v=parseAmount(this.value);$("#ph").style.color="";$("#ph").textContent=isFinite(v)&&v>0?"= "+money(v):""});
   $("#pall").onclick=function(){$("#pa").value=fmt.format(left);$("#ph").textContent="= "+money(left)};
+  document.querySelectorAll("#pcat .chip").forEach(function(b){b.onclick=function(){ pcat=b.dataset.c; document.querySelectorAll("#pcat .chip").forEach(function(x){x.classList.toggle("on",x===b)}) }});
   $("#pcancel").onclick=closeModal;
   $("#psave").onclick=function(){
     var v=parseAmount($("#pa").value), ph=$("#ph");
     if(!isFinite(v)||v<=0){ph.textContent="Nhập số tiền hợp lệ nhé";ph.style.color="#d1495b";return}
     if(v>left){ph.textContent="Vượt quá số còn lại ("+money(left)+")";ph.style.color="#d1495b";return}
     if(!$("#pd").value){$("#pd").focus();return}
-    d.payments=(d.payments||[]).concat([{id:uid(),date:$("#pd").value,amount:v,note:$("#pn").value.trim()}]);
+    d.payments=(d.payments||[]).concat([{id:uid(),date:$("#pd").value,amount:v,note:$("#pn").value.trim(),cat:pcat||""}]);
     saveCats(owe?"Trả nợ":"Thu nợ"); closeModal(); toast(v>=left?"Xong khoản này rồi 🎉":"Đã lưu ✓");
   };
 }
@@ -1340,7 +1345,7 @@ function exportData(scope){
   months.forEach(function(m){
     var inc=0,exp=0,per={};
     list.forEach(function(e){ if(e.date.slice(0,7)!==m) return;
-      if(e.type==="income") inc+=e.amount; else if(e.bor) return; else if(e.dwho||e.svback) exp+=e.amount; else {exp+=e.amount; per[e.cat]=(per[e.cat]||0)+e.amount}});
+      if(e.type==="income") inc+=e.amount; else if(e.bor) return; else if(e.svback||(e.dwho&&!e.cat)) exp+=e.amount; else {exp+=e.amount; per[e.cat]=(per[e.cat]||0)+e.amount}});
     sum.push([m,inc,exp,inc-exp]);
     monthCats(m).forEach(function(c){
       var bud=budgetFor(c,m), sp=per[c.id]||0; delete per[c.id];
