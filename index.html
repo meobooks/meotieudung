@@ -270,8 +270,8 @@ html[data-theme="classic"] #fx,html[data-fx="off"] #fx{display:none}
   <button data-tab="home" class="on"><span class="ic">🏠</span>Tổng quan</button>
   <button data-tab="log"><span class="ic">📝</span>Nhật ký</button>
   <button data-tab="budget"><span class="ic">🎯</span>Ngân sách</button>
-  <button data-tab="debt"><span class="ic">🐷</span>Sổ nợ</button>
   <button data-tab="pend"><span class="ic">⏳</span>Chờ TT</button>
+  <button data-tab="debt"><span class="ic">🐷</span>Sổ nợ</button>
   <button data-tab="sav"><span class="ic">💰</span>Tiết kiệm</button>
 </nav>
 
@@ -1218,7 +1218,7 @@ function pendHTML(){
     if(p.note) h+='<div class="n">'+esc(p.note)+'</div>';
     h+='<div class="btns"><button class="btn sm ghost" data-pedit="'+esc(p.id)+'">Sửa</button><button class="btn sm" data-ppay="'+esc(p.id)+'">✓ Đã thanh toán</button></div></div>';
   });
-  h+='</div><div class="hint" style="text-align:center;margin-top:8px">Khi bấm “Đã thanh toán”, đơn chuyển sang Nhật ký với ngày hôm nay và được tính vào chi tiêu.</div>';
+  h+='</div><div class="hint" style="text-align:center;margin-top:8px">Khi bấm “Đã thanh toán”, đơn chuyển sang Nhật ký vào đúng ngày dự kiến thanh toán (nếu chưa nhập ngày thì lấy hôm nay) và trừ vào ngân sách của mục đã chọn.</div>';
   return h;
 }
 function bindPend(){
@@ -1228,17 +1228,18 @@ function bindPend(){
 function payPending(id){
   var p=null,i; for(i=0;i<S.pending.length;i++) if(S.pending[i].id===id){p=S.pending[i];break}
   if(!p) return;
-  var date=todayStr(), em=date.slice(0,7);
+  var date=p.due||todayStr(), em=date.slice(0,7);   // tính vào ngày dự kiến thanh toán (không có thì lấy hôm nay)
   pushUndo("Đã thanh toán “"+p.name+"”");
   if(!S.monthly[em]&&!monthHasEntries(em)) freezeMonth(em);
   var note=p.name+(p.note?"\n"+p.note:"");
   S.pending.splice(i,1);
   S.entries[id]={type:"expense",date:date,cat:p.cat||"",amount:p.amount,note:note};   // cùng id: một bản ghi duy nhất
+  S.month=em;   // chuyển sang tháng của khoản chi để thấy ngay trong Nhật ký / Ngân sách
   commitState(); render();
   Promise.all([
     store.save(id,{date:date,type:"expense",cat:p.cat||"",amount:p.amount,note:note}),
     store.save("settings",{cats:{list:S.cats,monthly:S.monthly,debts:S.debts,sav:S.sav,book:S.book,pending:S.pending}})
-  ]).then(function(){toast("Đã chuyển vào chi tiêu ✓")}).catch(function(){toast("Chưa lưu được, thử lại nhé")});
+  ]).then(function(){toast("Đã tính vào chi tiêu ngày "+fdate(date)+" ✓")}).catch(function(){toast("Chưa lưu được, thử lại nhé")});
 }
 var PD=null;
 function openPendForm(id){
