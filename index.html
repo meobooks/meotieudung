@@ -1615,13 +1615,13 @@ function repaidOf(wid,excludeId){return savTxs(excludeId).filter(function(t){ret
 function owedOf(w,excludeId){return Math.max(0,w.amount-repaidOf(w.id,excludeId))}
 function savTxById(id){for(var i=0;i<S.sav.txs.length;i++) if(S.sav.txs[i].id===id) return S.sav.txs[i]; return null}
 function savStats(){
-  var inn=0,spent=0,temp=0,owed=0;
+  var inn=0,spent=0,temp=0,owed=0,mon=0,cyc=cycleOf(todayStr());
   S.sav.txs.forEach(function(t){
-    if(t.kind==="in") inn+=t.amount;
+    if(t.kind==="in"){inn+=t.amount; if(!t.repays&&cycleOf(t.date)===cyc) mon+=t.amount}
     else if(t.outType==="temp"){temp+=t.amount; owed+=owedOf(t)}
     else spent+=t.amount;
   });
-  return {inn:inn,spent:spent,temp:temp,owed:owed,bal:savBalance()};
+  return {inn:inn,mon:mon,spent:spent,temp:temp,owed:owed,bal:savBalance()};
 }
 function savRow(t){
   var inn=t.kind==="in", h='<div class="er sr" data-id="'+esc(t.id)+'"><span class="dot" style="background:'+(inn?"#3f9b73":"#d1495b")+'"></span><div class="mid">';
@@ -1642,7 +1642,7 @@ function savRow(t){
 function savHTML(){
   var st=savStats(), g=S.sav.goal||0;
   var h='<div class="grid stats"><div class="stat hl"><div class="l">Số dư tiết kiệm</div><div class="v">'+money(st.bal)+'</div></div>'
-   +'<div class="stat"><div class="l">Tổng đã gửi</div><div class="v pos">'+money(st.inn)+'</div></div>'
+   +'<div class="stat"><div class="l">Gửi tháng này</div><div class="v pos">'+money(st.mon)+'</div></div>'
    +'<div class="stat"><div class="l">Đã rút để tiêu</div><div class="v neg">'+money(st.spent)+'</div></div>'
    +'<div class="stat"><div class="l">Rút tạm chưa hoàn</div><div class="v" style="color:#9a6a0c">'+money(st.owed)+'</div></div></div>';
   h+='<div class="card"><div class="row between"><h2 style="margin:0">Mục tiêu</h2><button class="btn soft sm" id="sgoal">'+(g?"Sửa mục tiêu":"🎯 Đặt mục tiêu")+'</button></div>';
