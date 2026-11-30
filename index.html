@@ -508,7 +508,7 @@ async function go(){
 /* ---------- Hoàn tác ---------- */
 var UN={stack:[],redo:[],committed:null,at:0};
 function snapState(){return JSON.parse(JSON.stringify({entries:S.entries,cats:S.cats,monthly:S.monthly,debts:S.debts,sav:S.sav,book:S.book,pending:S.pending}))}
-function commitState(){UN.committed=snapState()}
+function commitState(){UN.committed=snapState(); SVA_C=null}
 function pushUndo(label){
   if(!UN.committed) UN.committed=snapState();
   UN.stack.push({label:label,snap:UN.committed,t:Date.now()}); if(UN.stack.length>30) UN.stack.shift();
@@ -588,6 +588,44 @@ function saveCats(label){
 function iconHTML(ic){ return (ic&&ic.indexOf("data:")===0)?'<img src="'+ic+'" alt="" style="width:1.3em;height:1.3em;vertical-align:-0.25em;object-fit:contain">':esc(ic) }
 function srcOk(b){return b==="sav"||!!debtById(b)}
 function srcWho(b){ if(b==="sav") return "Quỹ tiết kiệm"; var d=b?debtById(b):null; return d?d.who:"" }
+// Hoàn quỹ tiết kiệm tự trừ dần vào các khoản chi "từ tiết kiệm" (cũ nhất trước, chỉ khoản có ngày <= ngày hoàn).
+// Phần hoàn được trừ vào khoản chi nào thì tính vào mục của khoản chi đó; phần dư không có khoản chi để trừ thì không tính vào chi tiêu.
+var SVA_C=null;
+// Số tiền của một dòng chi được tính vào chi tiêu: chi bằng tiền mình = cả khoản; chi từ nợ = chưa tính; chi từ tiết kiệm = phần đã hoàn
+function spendAmt(e){
+  if(!e.bor) return e.amount;
+  if(e.bor==="sav"){var r=getSVA().rem[e.id]; return r===undefined?0:Math.max(0,e.amount-r)}
+  return 0;
+}
+function getSVA(){return SVA_C||(SVA_C=svAlloc())}
+function svAlloc(extra,excludeId,onlyTargeted){
+  var bm=(S.monthly&&S.monthly._borrow)||{}, ex=[], out=[], rem={};
+  Object.keys(S.entries).forEach(function(id){var e=S.entries[id]; if(e&&e.type==="expense"&&e.date&&bm[id]==="sav") ex.push({id:id,date:e.date,cat:e.cat||"",note:e.note||"",rem:e.amount,amount:e.amount})});
+  ex.sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:(a.id<b.id?-1:1)});
+  var rs=((S.sav&&S.sav.txs)||[]).filter(function(t){return t.kind==="in"&&t.repays&&(!extra||t.id!==extra.id)&&t.id!==excludeId});
+  if(extra) rs.push(extra);
+  var hasT=function(t){return !!(t.targets&&t.targets.length)};
+  if(onlyTargeted) rs=rs.filter(hasT);
+  // Khoản hoàn đã chọn đích danh được trừ trước; khoản hoàn tự động trừ sau vào phần còn lại (cũ nhất trước)
+  rs.sort(function(a,b){return hasT(a)!==hasT(b)?(hasT(a)?-1:1):(a.date<b.date?-1:a.date>b.date?1:(a.id<b.id?-1:1))});
+  rs.forEach(function(t){
+    var left=t.amount, tg=t.targets&&t.targets.length?t.targets:null;
+    ex.forEach(function(x){
+      if(left<=0||x.rem<=0) return;
+      if(tg){ if(tg.indexOf(x.id)<0) return } else if(x.date>t.date) return;
+      var a=Math.min(left,x.rem); x.rem-=a; left-=a;
+      out.push({txid:t.id,eid:x.id,date:t.date,cat:x.cat,amount:a,note:x.note,edate:x.date});
+    });
+  });
+  // Nếu mọi khoản rút tạm đã hoàn đủ mà khoản chi vẫn dư (chi nhiều hơn số đã rút) thì phần dư là tiền của mình, không còn gì để hoàn
+  var own={};
+  if(!onlyTargeted){
+    var tw=((S.sav&&S.sav.txs)||[]).filter(function(t){return t.kind==="out"&&t.outType==="temp"});
+    if(tw.length&&tw.every(function(w){return owedOf(w,excludeId)<=0})) ex.forEach(function(x){ if(x.rem>0){own[x.id]=x.rem; x.rem=0} });
+  }
+  ex.forEach(function(x){rem[x.id]=x.rem});
+  return {list:out,rem:rem,ex:ex,own:own};
+}
 // Lấy các khoản theo điều kiện ngày. Khoản chi đi nợ có .bor = id sổ nợ; lần trả nợ (sổ nợ "mình nợ") thành dòng chi .dwho
 function entriesWhere(ok){
   var a=[];
@@ -603,9 +641,6 @@ function entriesWhere(ok){
     (d.payments||[]).forEach(function(p){
       if(p.date&&ok(p.date)) a.push({id:"pay:"+d.id+":"+p.id,type:"expense",date:p.date,cat:p.cat||"",amount:p.amount,note:p.note||"",dwho:d.who});
     });
-  });
-  ((S.sav&&S.sav.txs)||[]).forEach(function(t){
-    if(t.kind==="in"&&t.repays&&t.cat&&t.date&&ok(t.date)) a.push({id:"sv:"+t.id,type:"expense",date:t.date,cat:t.cat,amount:t.amount,note:t.reason||"",svback:true});
   });
   a.sort(function(x,y){return x.date<y.date?-1:x.date>y.date?1:(x.id<y.id?-1:1)});
   return a;
@@ -652,7 +687,7 @@ function summary(){
   monthCats().forEach(function(c){byCat[c.id]=0});
   es.forEach(function(e){
     if(e.type==="income"){inc+=e.amount;bySrc[e.cat]=(bySrc[e.cat]||0)+e.amount}
-    else{ if(e.bor) return; exp+=e.amount; if(e.cat) byCat[e.cat]=(byCat[e.cat]||0)+e.amount; byWeek[weekOf(e.date)-1]+=e.amount }
+    else{ var sa=spendAmt(e); if(!sa) return; exp+=sa; if(e.cat) byCat[e.cat]=(byCat[e.cat]||0)+sa; byWeek[weekOf(e.date)-1]+=sa }
   });
   return {es:es,inc:inc,exp:exp,bySrc:bySrc,byCat:byCat,byWeek:byWeek};
 }
@@ -683,6 +718,7 @@ function renderChrome(){
 }
 
 function render(){
+  SVA_C=null;
   renderChrome();
   var v=$("#view");
   if(S.mode==="loading"){ v.innerHTML='<div class="empty"><div class="big">⏳</div>Đang tải sổ của bạn…</div>'; return }
@@ -702,7 +738,7 @@ function homeHTML(){
   var s=summary(), left=s.inc-s.exp;
   var h='<div class="grid stats">';
   h+='<div class="stat"><div class="l">Tổng thu</div><div class="v">'+money(s.inc)+'</div><div class="s">'+INCOME_SRC.map(function(k){return k+": "+short(s.bySrc[k]||0)}).join(" · ")+'</div></div>';
-  h+='<div class="stat"><div class="l">Đã tiêu</div><div class="v">'+money(s.exp)+'</div><div class="s">'+s.es.filter(function(e){return e.type!=="income"&&!e.bor}).length+' khoản</div></div>';
+  h+='<div class="stat"><div class="l">Đã tiêu</div><div class="v">'+money(s.exp)+'</div><div class="s">'+s.es.filter(function(e){return e.type!=="income"&&spendAmt(e)>0}).length+' khoản</div></div>';
   h+='<div class="stat hl"><div class="l">Còn lại</div><div class="v '+(left<0?"neg":"")+'">'+money(left)+'</div><div class="s">thu − chi</div></div>';
   var tb=monthCats().reduce(function(a,c){return a+budgetFor(c)},0);
   h+='<div class="stat"><div class="l">Ngân sách</div><div class="v">'+money(tb)+'</div><div class="s">'+(tb?Math.round(s.exp/tb*100):0)+'% đã dùng</div></div>';
@@ -758,7 +794,7 @@ function filteredEntries(){
   });
 }
 function filterActive(){return !!(S.f.q.trim()||S.f.type!=="all"||Object.keys(S.f.cats).some(function(k){return S.f.cats[k]}))}
-function sums(list){var c=0,t=0;list.forEach(function(e){if(e.type==="income")t+=e.amount;else if(!e.bor) c+=e.amount});return {chi:c,thu:t}}
+function sums(list){var c=0,t=0;list.forEach(function(e){if(e.type==="income")t+=e.amount;else c+=spendAmt(e)});return {chi:c,thu:t}}
 function noteBlock(e){
   if(!e.note) return "";
   var lines=noteLines(e.note); if(!lines.length) return "";
@@ -768,10 +804,20 @@ function noteBlock(e){
   if(long) h+='<span class="more">'+(open?"Thu gọn ▴":"+"+(lines.length-2)+" dòng nữa ▾")+'</span>';
   return h+'</div>';
 }
+// Dưới dòng chi "từ tiết kiệm": đã hoàn bằng lần gửi nào, thuộc khoản rút tạm nào
+function svRefInfo(e){
+  if(e.bor!=="sav") return "";
+  var al=getSVA().list.filter(function(x){return x.eid===e.id}), ow=getSVA().own[e.id]||0;
+  if(!al.length&&!ow) return "";
+  return '<div class="n">'+(ow?'<span class="li">Phần '+fmt.format(ow)+' trả bằng tiền của mình (đã tính vào chi tiêu)</span>':'')+al.map(function(x){
+    var t=savTxById(x.txid), w=t&&t.repays?savTxById(t.repays):null;
+    return '<span class="li">↩ Hoàn '+fmt.format(x.amount)+' · gửi bù ngày '+fdate(x.date)+(w?' · cho khoản rút '+fdate(w.date)+' “'+esc(w.reason||"Rút tạm")+'”':'')+'</span>';
+  }).join("")+'</div>';
+}
 function rowHTML(e){
   var inc=e.type==="income";
   return '<div class="er" data-id="'+esc(e.id)+'"><span class="dot" style="background:'+esc(entryColor(e))+'"></span>'
-    +'<div class="mid"><div class="c">'+esc(entryName(e))+(e.bor&&srcOk(e.bor)?' <span class="tag amber" style="font-size:10px;padding:1px 7px">'+(e.bor==="sav"?"🏦 từ tiết kiệm":"🐷 từ nợ "+esc(srcWho(e.bor)))+'</span>':'')+'</div>'+noteBlock(e)+'</div>'
+    +'<div class="mid"><div class="c">'+esc(entryName(e))+(e.bor&&srcOk(e.bor)?' <span class="tag amber" style="font-size:10px;padding:1px 7px">'+(e.bor==="sav"?"🏦 từ tiết kiệm"+(getSVA().rem[e.id]!==undefined?(getSVA().rem[e.id]>0?" · còn "+fmt.format(getSVA().rem[e.id])+" chưa hoàn":" · đã hoàn ✓"):""):"🐷 từ nợ "+esc(srcWho(e.bor)))+'</span>':'')+'</div>'+svRefInfo(e)+noteBlock(e)+'</div>'
     +'<div class="a '+(inc?"pos":"")+'">'+(inc?"+":"")+fmt.format(e.amount)+'</div></div>';
 }
 function weekOpen(w){
@@ -985,8 +1031,11 @@ function dmy(d){var a=String(d||"").split("-");return a.length===3?(+a[2])+"/"+(
 function planSpent(p){
   var by={},tot=0;
   Object.keys(S.entries).forEach(function(id){
-    var e=S.entries[id]; if(e.type==="income"||!e.date||e.date<p.from||e.date>p.to||(S.monthly._borrow&&S.monthly._borrow[id])) return;
-    by[e.cat]=(by[e.cat]||0)+e.amount; tot+=e.amount;
+    var e=S.entries[id]; if(e.type==="income"||!e.date||e.date<p.from||e.date>p.to) return;
+    var bw=S.monthly._borrow&&S.monthly._borrow[id], am=e.amount;
+    if(bw){ if(bw==="sav"){var rm=getSVA().rem[id]; am=rm===undefined?0:Math.max(0,e.amount-rm)} else am=0 }
+    if(!am) return;
+    by[e.cat]=(by[e.cat]||0)+am; tot+=am;
   });
   (S.debts||[]).forEach(function(d){ if((d.dir||"owe")!=="owe") return; (d.payments||[]).forEach(function(x){ if(!x.cat||!x.date||x.date<p.from||x.date>p.to) return; by[x.cat]=(by[x.cat]||0)+x.amount; tot+=x.amount; }); });
   return {by:by,tot:tot};
@@ -1524,7 +1573,7 @@ function openPayForm(id){
 function sortedMonths(){
   var set={}; Object.keys(S.entries).forEach(function(k){var d=S.entries[k].date; if(d) set[cycleOf(d)]=1});
   (S.debts||[]).forEach(function(dd){(dd.payments||[]).forEach(function(p){if(p.date&&(dd.dir||"owe")==="owe") set[cycleOf(p.date)]=1})});
-  ((S.sav&&S.sav.txs)||[]).forEach(function(t){if(t.kind==="in"&&t.repays&&t.cat&&t.date) set[cycleOf(t.date)]=1});
+  
   return Object.keys(set).sort();
 }
 function exportData(scope){
@@ -1539,7 +1588,7 @@ function exportData(scope){
   months.forEach(function(m){
     var inc=0,exp=0,per={};
     list.forEach(function(e){ if(cycleOf(e.date)!==m) return;
-      if(e.type==="income") inc+=e.amount; else if(e.bor) return; else if(e.dwho&&!e.cat) exp+=e.amount; else {exp+=e.amount; per[e.cat]=(per[e.cat]||0)+e.amount}});
+      if(e.type==="income") inc+=e.amount; else if(!spendAmt(e)) return; else if(e.dwho&&!e.cat) exp+=e.amount; else {var xa=spendAmt(e); exp+=xa; per[e.cat]=(per[e.cat]||0)+xa}});
     sum.push([m,inc,exp,inc-exp]);
     monthCats(m).forEach(function(c){
       var bud=budgetFor(c,m), sp=per[c.id]||0; delete per[c.id];
@@ -1555,7 +1604,7 @@ function exportData(scope){
   });
   var sv=[["Ngày","Loại","Số tiền (₫)","Lý do / ghi chú","Hoàn lại cho lần rút ngày","Còn phải hoàn (₫)"]];
   S.sav.txs.slice().sort(function(a,b){return a.date<b.date?-1:1}).forEach(function(t){
-    var kind=t.kind==="in"?"Gửi vào":(t.outType==="temp"?"Rút tạm (sẽ trả lại)":"Rút để tiêu");
+    var kind=t.kind==="in"?(t.bucket==="reserve"?"Gửi vào Dự phòng":"Gửi vào"):(t.outType==="temp"?"Rút tạm (sẽ trả lại)":"Rút để tiêu");
     var w=t.repays?savTxById(t.repays):null;
     sv.push([t.date,kind,t.amount,t.reason||"",w?w.date:"",(t.kind==="out"&&t.outType==="temp")?owedOf(t):""]);
   });
@@ -1612,44 +1661,79 @@ function openExport(){
 function savTxs(excludeId){return S.sav.txs.filter(function(t){return t.id!==excludeId})}
 function savBalance(excludeId){return savTxs(excludeId).reduce(function(a,t){return a+(t.kind==="in"?t.amount:-t.amount)},0)}
 function repaidOf(wid,excludeId){return savTxs(excludeId).filter(function(t){return t.kind==="in"&&t.repays===wid}).reduce(function(a,t){return a+t.amount},0)}
-function owedOf(w,excludeId){return Math.max(0,w.amount-repaidOf(w.id,excludeId))}
+function owedOf(w,excludeId){var p=savCalc(excludeId).map[w.id];return Math.max(0,(p?p.sav:0)-repaidOf(w.id,excludeId))}
 function savTxById(id){for(var i=0;i<S.sav.txs.length;i++) if(S.sav.txs[i].id===id) return S.sav.txs[i]; return null}
+// Chia số dư thành 2 phần: Tiết kiệm (sav) và Dự phòng (res).
+// Mỗi lần rút được lấy từ Dự phòng trước (theo thứ tự ngày), phần còn lại lấy từ Tiết kiệm.
+// map[id] = {res: lấy từ Dự phòng, sav: lấy từ Tiết kiệm} cho từng lần rút.
+function savCalc(excludeId,extra){
+  var list=savTxs(excludeId); if(extra) list=list.concat([extra]);
+  list=list.slice().sort(function(a,b){
+    if(a.date!==b.date) return a.date<b.date?-1:1;
+    var ai=a.kind==="in"?0:1, bi=b.kind==="in"?0:1;
+    if(ai!==bi) return ai-bi;
+    return a.id<b.id?-1:1;
+  });
+  var res=0, sav=0, map={};
+  list.forEach(function(t){
+    if(t.kind==="in"){ if(t.bucket==="reserve") res+=t.amount; else sav+=t.amount; return }
+    var fr=Math.min(t.amount,Math.max(0,res));
+    res-=fr; sav-=(t.amount-fr);
+    map[t.id]={res:fr,sav:t.amount-fr};
+  });
+  return {res:res,sav:sav,map:map};
+}
 function savStats(){
-  var inn=0,spent=0,temp=0,owed=0,mon=0,cyc=cycleOf(todayStr());
+  var inn=0,spent=0,temp=0,owed=0,mon=0,cyc=cycleOf(todayStr()),c=savCalc(null),resUsed=0;
   S.sav.txs.forEach(function(t){
     if(t.kind==="in"){inn+=t.amount; if(!t.repays&&cycleOf(t.date)===cyc) mon+=t.amount}
-    else if(t.outType==="temp"){temp+=t.amount; owed+=owedOf(t)}
-    else spent+=t.amount;
+    else{
+      var p=c.map[t.id]||{res:0,sav:t.amount};
+      resUsed+=p.res;
+      if(t.outType==="temp"){temp+=p.sav; owed+=owedOf(t)}
+      else spent+=p.sav;
+    }
   });
-  return {inn:inn,mon:mon,spent:spent,temp:temp,owed:owed,bal:savBalance()};
+  return {inn:inn,mon:mon,spent:spent,temp:temp,owed:owed,bal:c.res+c.sav,sav:c.sav,res:c.res,resUsed:resUsed};
 }
-function savRow(t){
-  var inn=t.kind==="in", h='<div class="er sr" data-id="'+esc(t.id)+'"><span class="dot" style="background:'+(inn?"#3f9b73":"#d1495b")+'"></span><div class="mid">';
+function savRow(t,map){
+  var inn=t.kind==="in", p=map[t.id]||{res:0,sav:t.amount};
+  var h='<div class="er sr" data-id="'+esc(t.id)+'"><span class="dot" style="background:'+(inn?(t.bucket==="reserve"?"#7cc4d4":"#3f9b73"):"#d1495b")+'"></span><div class="mid">';
   var d=new Date(t.date+"T00:00:00");
   h+='<div class="c">'+(inn?"Gửi vào":esc(t.reason||"Rút ra"))+'</div>';
   if(inn&&t.reason) h+='<div class="n"><span class="li">'+esc(t.reason)+'</span></div>';
   h+='<div class="n">'+DOW[d.getDay()]+' '+fdate(t.date)+'</div><div class="tags">';
   if(inn){
     var w=t.repays?savTxById(t.repays):null;
-    if(w){ h+='<span class="tag green">Hoàn lại khoản rút '+fdate(w.date)+'</span>'; var rc=t.cat?catById(t.cat,cycleOf(t.date)):null; h+=rc?'<span class="tag">Tính vào '+esc(rc.name)+'</span>':'<span class="tag">Không tính vào chi tiêu</span>'; }
-  } else if(t.outType==="temp"){
-    var o=owedOf(t);
-    h+=o>0?'<span class="tag amber">Rút tạm · còn phải hoàn '+fmt.format(o)+'</span>':'<span class="tag green">Rút tạm · đã hoàn đủ ✓</span>';
-  } else h+='<span class="tag red">Rút để tiêu</span>';
+    if(w){
+      h+='<span class="tag green">Hoàn lại khoản rút '+fdate(w.date)+'</span>';
+      var al=getSVA().list.filter(function(x){return x.txid===t.id});
+      if(al.length) al.forEach(function(x){var rc=x.cat?catById(x.cat,cycleOf(x.edate)):null; h+='<span class="tag">Trừ vào khoản chi '+(rc?esc(rc.name)+' ':'')+fdate(x.edate)+' · '+fmt.format(x.amount)+'</span>'});
+      else h+='<span class="tag">Không có khoản chi nào để trừ</span>';
+    } else h+=t.bucket==="reserve"?'<span class="tag">🛟 Vào Dự phòng</span>':'<span class="tag">🏦 Vào tiết kiệm</span>';
+  } else {
+    if(p.res>0) h+='<span class="tag">🛟 Lấy từ Dự phòng '+fmt.format(p.res)+'</span>';
+    if(t.outType==="temp"){
+      var o=owedOf(t);
+      if(p.sav<=0) h+='<span class="tag green">Lấy hết từ Dự phòng · không cần hoàn</span>';
+      else h+=o>0?'<span class="tag amber">Rút tạm · còn phải hoàn '+fmt.format(o)+'</span>':'<span class="tag green">Rút tạm · đã hoàn đủ ✓</span>';
+    } else if(p.sav>0 || p.res<=0) h+='<span class="tag red">Rút để tiêu</span>';
+  }
   h+='</div></div><div class="a '+(inn?"pos":"neg")+'">'+(inn?"+":"−")+fmt.format(t.amount)+'</div></div>';
   return h;
 }
 function savHTML(){
-  var st=savStats(), g=S.sav.goal||0;
-  var h='<div class="grid stats"><div class="stat hl"><div class="l">Số dư tiết kiệm</div><div class="v">'+money(st.bal)+'</div></div>'
+  var st=savStats(), g=S.sav.goal||0, cm=savCalc(null).map;
+  var h='<div class="grid stats"><div class="stat hl"><div class="l">Số dư</div><div class="v" style="font-size:16px;line-height:1.35">Tiết kiệm '+money(st.sav)+'<br><span style="color:var(--wine)">🛟 Dự phòng '+money(st.res)+'</span></div><div class="s">Tổng '+money(st.bal)+(st.resUsed>0?' · đã rút từ Dự phòng '+money(st.resUsed):'')+'</div></div>'
    +'<div class="stat"><div class="l">Gửi tháng này</div><div class="v pos">'+money(st.mon)+'</div></div>'
    +'<div class="stat"><div class="l">Đã rút để tiêu</div><div class="v neg">'+money(st.spent)+'</div></div>'
    +'<div class="stat"><div class="l">Rút tạm chưa hoàn</div><div class="v" style="color:#9a6a0c">'+money(st.owed)+'</div></div></div>';
   h+='<div class="card"><div class="row between"><h2 style="margin:0">Mục tiêu</h2><button class="btn soft sm" id="sgoal">'+(g?"Sửa mục tiêu":"🎯 Đặt mục tiêu")+'</button></div>';
   if(g){
-    var pct=Math.max(0,Math.min(100,st.bal/g*100));
-    h+='<div class="bar" style="height:10px;margin-top:12px"><i style="width:'+pct+'%;background:var(--green)"></i></div><div class="nums"><span>Đã có <b>'+money(st.bal)+'</b> ('+Math.round(pct)+'%)</span><span>'+(st.bal>=g?'<b class="pos">Đạt mục tiêu 🎉</b>':'Còn thiếu <b>'+money(g-st.bal)+'</b>')+'</span><span>Mục tiêu <b>'+money(g)+'</b></span></div>';
-  } else h+='<div class="hint" style="margin-top:6px">Đặt một con số để theo dõi tiến độ (không bắt buộc).</div>';
+    var pct=Math.max(0,Math.min(100,st.sav/g*100));
+    h+='<div class="bar" style="height:10px;margin-top:12px"><i style="width:'+pct+'%;background:var(--green)"></i></div><div class="nums"><span>Đã có <b>'+money(st.sav)+'</b> ('+Math.round(pct)+'%)</span><span>'+(st.sav>=g?'<b class="pos">Đạt mục tiêu 🎉</b>':'Còn thiếu <b>'+money(g-st.sav)+'</b>')+'</span><span>Mục tiêu <b>'+money(g)+'</b></span></div>'
+     +'<div class="hint">Chỉ tính phần Tiết kiệm, không gồm Dự phòng.</div>';
+  } else h+='<div class="hint" style="margin-top:6px">Đặt một con số để theo dõi tiến độ (không bắt buộc). Chỉ tính phần Tiết kiệm.</div>';
   h+='</div>';
   if(st.owed>0) h+='<div class="alertb">⚠ Bạn đang <b>rút tạm '+money(st.owed)+'</b> từ quỹ tiết kiệm và chưa hoàn lại. Khi gửi bù vào, chọn "Hoàn lại khoản rút" để được ghi nhận.</div>';
   h+='<div class="seg" style="margin-top:12px" id="sflt">'+[["all","Tất cả"],["in","Gửi vào"],["out","Rút ra"]].map(function(x){return '<button data-f="'+x[0]+'" class="'+(S.sfilter===x[0]?"on":"")+'">'+x[1]+'</button>'}).join("")+'</div>';
@@ -1664,7 +1748,7 @@ function savHTML(){
       ml.forEach(function(x){if(x.kind==="in")i+=x.amount;else o+=x.amount});
       h+='<div class="mh"><span>'+monthLabel(m)+'</span><span>'+(i?'gửi '+fmt.format(i):'')+(i&&o?' · ':'')+(o?'rút '+fmt.format(o):'')+'</span></div>';
     }
-    h+='<div style="background:#fff;border:1px solid var(--line);border-radius:14px;margin-bottom:6px;overflow:hidden">'+savRow(t)+'</div>';
+    h+='<div style="background:#fff;border:1px solid var(--line);border-radius:14px;margin-bottom:6px;overflow:hidden">'+savRow(t,cm)+'</div>';
   });
   return h+'</div>';
 }
@@ -1689,14 +1773,14 @@ function openGoalForm(){
 // Mở form gửi bù vào quỹ, đã gắn sẵn với khoản rút tạm đang chọn
 function openSavRefill(id){
   var w=savTxById(id); if(!w) return;
-  SF={id:null,kind:"in",amount:owedOf(w),date:todayStr(),reason:"",outType:"spend",repays:id,cat:""};
+  SF={bucket:"save",id:null,kind:"in",amount:owedOf(w),date:todayStr(),reason:"",outType:"spend",repays:id,cat:"",targets:[]};
   drawSavForm(); $("#modal").classList.add("on");
 }
-var SF=null;
+var SF=null, SV0=null;
 var QR=["Ốm đau","Mua đồ","Ăn uống","Việc gia đình","Trả nợ","Khẩn cấp"];
 function openSavForm(id){
   var ex=id?savTxById(id):null;
-  SF={id:id||null,kind:ex?ex.kind:"in",amount:ex?ex.amount:0,date:ex?ex.date:todayStr(),reason:ex?ex.reason||"":"",outType:ex&&ex.outType?ex.outType:"spend",repays:ex&&ex.repays?ex.repays:"",cat:ex&&ex.cat?ex.cat:""};
+  SF={bucket:ex&&ex.bucket==="reserve"?"reserve":"save",id:id||null,kind:ex?ex.kind:"in",amount:ex?ex.amount:0,date:ex?ex.date:todayStr(),reason:ex?ex.reason||"":"",outType:ex&&ex.outType?ex.outType:"spend",repays:ex&&ex.repays?ex.repays:"",cat:ex&&ex.cat?ex.cat:"",targets:ex&&ex.targets?ex.targets.slice():[]};
   drawSavForm(); $("#modal").classList.add("on");
   if(!id) setTimeout(function(){var a=$("#sa"); if(a) a.focus()},50);
 }
@@ -1705,17 +1789,31 @@ function keepS(){
   if(a){var v=parseAmount(a.value);SF.amount=isFinite(v)&&v>0?v:0}
   if(d) SF.date=d.value; if(r) SF.reason=r.value; if(rp) SF.repays=rp.value;
 }
+function balTxt(excludeId){var c=savCalc(excludeId);return "Tiết kiệm "+money(c.sav)+" · Dự phòng "+money(c.res)}
+// Rút ra: lấy từ Dự phòng trước, phần còn lại từ Tiết kiệm
+function outPreview(a,d){
+  var p=savCalc(SF.id,{id:"__new",kind:"out",amount:a,date:d,outType:SF.outType}).map["__new"];
+  if(!p) return "";
+  var parts=[]; if(p.res>0) parts.push("🛟 Dự phòng "+money(p.res)); if(p.sav>0) parts.push("🏦 tiết kiệm "+money(p.sav));
+  return "Sẽ lấy: "+parts.join(" · ");
+}
 function drawSavForm(){
-  var inn=SF.kind==="in";
+  var inn=SF.kind==="in", bk=SF.bucket||"save";
   var h='<h3>'+(SF.id?"Sửa giao dịch":(inn?"Gửi vào tiết kiệm":"Rút từ tiết kiệm"))+'</h3>';
   h+='<div class="seg"><button data-k="in" class="'+(inn?"on":"")+'">Gửi vào</button><button data-k="out" class="'+(!inn?"on":"")+'">Rút ra</button></div>';
-  h+='<label class="f">Số tiền</label><input id="sa" class="in amt" inputmode="text" autocomplete="off" placeholder="vd: 500k, 2tr" value="'+(SF.amount?fmt.format(SF.amount):"")+'"><div class="hint" id="sh">Số dư hiện có: '+money(savBalance(SF.id))+'</div>';
+  h+='<label class="f">Số tiền</label><input id="sa" class="in amt" inputmode="text" autocomplete="off" placeholder="vd: 500k, 2tr" value="'+(SF.amount?fmt.format(SF.amount):"")+'"><div class="hint" id="sh">Số dư: '+balTxt(SF.id)+'</div>';
+  if(inn&&!SF.repays){
+    h+='<label class="f">Gửi vào đâu?</label><div class="radios" id="sbk">'
+     +'<div class="radio '+(bk==="save"?"on":"")+'" data-b="save"><b>🏦 Tiết kiệm</b><span>Tính vào mục tiêu tiết kiệm</span></div>'
+     +'<div class="radio '+(bk==="reserve"?"on":"")+'" data-b="reserve"><b>🛟 Dự phòng</b><span>Quỹ khẩn cấp, không tính vào mục tiêu</span></div></div>';
+  }
   h+='<label class="f">Ngày</label><input id="sd" type="date" class="in" value="'+esc(SF.date)+'">';
   if(!inn){
     h+='<label class="f">Rút để làm gì?</label><div class="radios" id="sot">'
      +'<div class="radio '+(SF.outType==="spend"?"on":"")+'" data-o="spend"><b>Rút để tiêu</b><span>Dùng luôn, không có ý định trả lại quỹ</span></div>'
      +'<div class="radio '+(SF.outType==="temp"?"on":"")+'" data-o="temp"><b>Rút tạm, sẽ trả lại</b><span>Mượn tạm từ quỹ, sau đó gửi bù vào</span></div></div>';
     h+='<label class="f">Lý do rút</label><input id="sr" class="in" placeholder="vd: Mua điện thoại, đóng học phí…" value="'+esc(SF.reason)+'"><div class="chips" style="margin-top:8px">'+QR.map(function(q){return '<button type="button" class="chip qr" data-q="'+esc(q)+'">'+esc(q)+'</button>'}).join("")+'</div>';
+    h+='<div class="hint" style="margin-top:6px">App ưu tiên rút từ Dự phòng trước. Phần lấy từ Dự phòng không tính là rút tiết kiệm để tiêu và không phải hoàn lại.</div>';
   } else {
     var outs=S.sav.txs.filter(function(t){return t.kind==="out"&&t.outType==="temp"&&owedOf(t,SF.id)>0||(SF.repays&&t.id===SF.repays)});
     if(outs.length){
@@ -1723,8 +1821,12 @@ function drawSavForm(){
        +outs.sort(function(a,b){return a.date<b.date?-1:1}).map(function(t){return '<option value="'+esc(t.id)+'"'+(SF.repays===t.id?" selected":"")+'>Hoàn lại: '+fdate(t.date)+' · '+esc(t.reason||"Rút")+' · còn '+fmt.format(owedOf(t,SF.id))+'</option>'}).join("")+'</select>';
     }
     if(SF.repays){
-      var scs=monthCats(cycleOf(SF.date));
-      h+='<label class="f">Trừ vào mục ngân sách</label><div class="chips" id="scat">'+scs.map(function(c){return '<button type="button" class="chip '+(SF.cat===c.id?"on":"")+'" data-c="'+esc(c.id)+'"><span class="dot" style="background:'+esc(c.color)+'"></span>'+esc(c.name)+'</button>'}).join("")+'<button type="button" class="chip '+(!SF.cat?"on":"")+'" data-c="">Không tính vào chi tiêu</button></div><div class="hint">Chọn mục thì khoản hoàn này mới được tính vào chi tiêu của mục đó.</div>';
+      SV0=svAlloc(null,SF.id,true);
+      var cand=SV0.ex.filter(function(x){return x.rem>0||SF.targets.indexOf(x.id)>=0});
+      h+='<label class="f">Hoàn cho khoản chi nào?</label><div class="chips" id="stg"><button type="button" class="chip '+(!SF.targets.length?"on":"")+'" data-e="">Tự động (cũ nhất trước)</button>'
+       +cand.map(function(x){var c=x.cat?catById(x.cat,cycleOf(x.date)):null, nt=String(x.note||"").split("\n")[0].slice(0,18); return '<button type="button" class="chip '+(SF.targets.indexOf(x.id)>=0?"on":"")+'" data-e="'+esc(x.id)+'">'+(c?esc(c.name):"Khoản chi")+(nt?" · "+esc(nt):"")+' · '+fdate(x.date)+' · còn '+fmt.format(x.rem)+'</button>'}).join("")+'</div>';
+      if(!cand.length) h+='<div class="hint">Chưa có khoản chi nào “từ tiết kiệm” còn phải hoàn.</div>';
+      h+='<div class="hint" id="spv" style="margin-top:8px"></div>';
     }
     h+='<label class="f">Ghi chú</label><input id="sr" class="in" placeholder="Không bắt buộc" value="'+esc(SF.reason)+'">';
   }
@@ -1732,11 +1834,38 @@ function drawSavForm(){
   $("#sheet").innerHTML=h;
   document.querySelectorAll("#sheet .seg button").forEach(function(b){b.onclick=function(){keepS();SF.kind=b.dataset.k;drawSavForm()}});
   document.querySelectorAll("#sot .radio").forEach(function(r){r.onclick=function(){keepS();SF.outType=r.dataset.o;drawSavForm()}});
+  document.querySelectorAll("#sbk .radio").forEach(function(r){r.onclick=function(){keepS();SF.bucket=r.dataset.b;drawSavForm()}});
   document.querySelectorAll(".qr").forEach(function(c){c.onclick=function(){$("#sr").value=c.dataset.q}});
-  $("#sa").addEventListener("input",function(){var v=parseAmount(this.value),el=$("#sh");el.style.color="";el.textContent=isFinite(v)&&v>0?"= "+money(v)+" · số dư hiện có: "+money(savBalance(SF.id)):"Số dư hiện có: "+money(savBalance(SF.id))});
-  document.querySelectorAll("#scat .chip").forEach(function(b){b.onclick=function(){SF.cat=b.dataset.c;document.querySelectorAll("#scat .chip").forEach(function(x){x.classList.toggle("on",x===b)})}});
-  if($("#srp")) $("#srp").onchange=function(){var o=SF.repays;keepS();if(!SF.repays) SF.cat="";drawSavForm()};
-  if($("#sd")&&inn) $("#sd").onchange=function(){var o=cycleOf(SF.date);keepS();if(SF.repays&&cycleOf(SF.date)!==o){SF.cat="";drawSavForm()}};
+  var upd=function(){
+    var el=$("#sh"), a=parseAmount($("#sa").value), d=$("#sd").value;
+    el.style.color="";
+    if(!isFinite(a)||a<=0){ el.textContent="Số dư: "+balTxt(SF.id); return }
+    el.textContent="= "+money(a)+(inn?" · Số dư: "+balTxt(SF.id):" · "+outPreview(a,d));
+  };
+  $("#sa").addEventListener("input",upd);
+  $("#sd").addEventListener("change",upd);
+  var pv=function(){
+    var el=$("#spv"); if(!el) return;
+    var a=parseAmount($("#sa").value), d=$("#sd").value, rp=$("#srp")?$("#srp").value:SF.repays;
+    if(!rp||!isFinite(a)||a<=0||!d){el.innerHTML="";return}
+    var al=svAlloc({id:SF.id||"__new",kind:"in",amount:a,date:d,repays:rp,targets:SF.targets}).list.filter(function(x){return x.txid===(SF.id||"__new")});
+    var tot=al.reduce(function(q,x){return q+x.amount},0);
+    el.innerHTML=al.length?'Sẽ trừ vào khoản chi từ tiết kiệm:<br>'+al.map(function(x){var rc=x.cat?catById(x.cat,cycleOf(x.edate)):null; return '• '+(rc?esc(rc.name)+' · ':'')+fdate(x.edate)+' · <b>'+fmt.format(x.amount)+'</b>'}).join('<br>')+(tot<a?'<br>Phần còn lại '+fmt.format(a-tot)+' chỉ trả vào quỹ, không tính vào chi tiêu.':''):'Chưa có khoản chi nào “từ tiết kiệm” để trừ, nên khoản hoàn này chỉ trả vào quỹ, không tính vào chi tiêu.';
+  };
+  if($("#srp")) $("#srp").onchange=function(){keepS();if(!SF.repays) SF.targets=[];drawSavForm()};
+  if($("#spv")){
+    document.querySelectorAll("#stg .chip").forEach(function(b){b.onclick=function(){
+      var id=b.dataset.e;
+      if(!id) SF.targets=[]; else {var i=SF.targets.indexOf(id); if(i>=0) SF.targets.splice(i,1); else SF.targets.push(id)}
+      document.querySelectorAll("#stg .chip").forEach(function(x){x.classList.toggle("on",x.dataset.e?SF.targets.indexOf(x.dataset.e)>=0:!SF.targets.length)});
+      if(SF.targets.length){
+        var sum=SF.targets.reduce(function(q,k){return q+((SV0.rem[k])||0)},0), w=savTxById(SF.repays), ow=w?owedOf(w,SF.id):sum;
+        $("#sa").value=fmt.format(Math.min(sum,ow));
+      }
+      pv();
+    }});
+    $("#sa").addEventListener("input",pv); $("#sd").addEventListener("change",pv); pv();
+  }
   $("#scancel").onclick=closeModal;
   if($("#sdel")) $("#sdel").onclick=function(){
     if(this.dataset.sure){S.sav.txs=S.sav.txs.filter(function(t){return t.id!==SF.id});saveCats("Xoá giao dịch tiết kiệm");closeModal();toast("Đã xoá")}
@@ -1756,11 +1885,15 @@ function drawSavForm(){
       if(a>o) return bad("Chỉ còn phải hoàn "+money(o)+" cho khoản rút này",$("#sa"));
     }
     var obj={id:SF.id||uid(),kind:SF.kind,amount:a,date:SF.date,reason:reason};
-    if(inn){ if(SF.repays){obj.repays=SF.repays; if(SF.cat) obj.cat=SF.cat} } else obj.outType=SF.outType;
+    if(inn){
+      if(SF.repays){obj.repays=SF.repays; if(SF.targets&&SF.targets.length) obj.targets=SF.targets.slice()}
+      else if(SF.bucket==="reserve") obj.bucket="reserve";
+    } else obj.outType=SF.outType;
     var ex=SF.id?savTxById(SF.id):null;
     if(ex) S.sav.txs[S.sav.txs.indexOf(ex)]=obj; else S.sav.txs.push(obj);
-    saveCats(ex?"Sửa giao dịch tiết kiệm":(inn?"Gửi tiết kiệm":"Rút tiết kiệm")); closeModal();
-    toast(inn?"Đã gửi vào tiết kiệm ✓":"Đã ghi lần rút ✓");
+    var isRes=inn&&obj.bucket==="reserve";
+    saveCats(ex?"Sửa giao dịch tiết kiệm":(inn?(isRes?"Gửi dự phòng":"Gửi tiết kiệm"):"Rút tiết kiệm")); closeModal();
+    toast(inn?(isRes?"Đã gửi vào Dự phòng ✓":"Đã gửi vào tiết kiệm ✓"):"Đã ghi lần rút ✓");
   };
 }
 
