@@ -605,7 +605,7 @@ function entriesWhere(ok){
     });
   });
   ((S.sav&&S.sav.txs)||[]).forEach(function(t){
-    if(t.kind==="in"&&t.repays&&t.date&&ok(t.date)) a.push({id:"sv:"+t.id,type:"expense",date:t.date,cat:"",amount:t.amount,note:t.reason||"",svback:true});
+    if(t.kind==="in"&&t.repays&&t.cat&&t.date&&ok(t.date)) a.push({id:"sv:"+t.id,type:"expense",date:t.date,cat:t.cat,amount:t.amount,note:t.reason||"",svback:true});
   });
   a.sort(function(x,y){return x.date<y.date?-1:x.date>y.date?1:(x.id<y.id?-1:1)});
   return a;
@@ -652,7 +652,7 @@ function summary(){
   monthCats().forEach(function(c){byCat[c.id]=0});
   es.forEach(function(e){
     if(e.type==="income"){inc+=e.amount;bySrc[e.cat]=(bySrc[e.cat]||0)+e.amount}
-    else{ if(e.bor) return; exp+=e.amount; if(e.cat&&!e.svback) byCat[e.cat]=(byCat[e.cat]||0)+e.amount; byWeek[weekOf(e.date)-1]+=e.amount }
+    else{ if(e.bor) return; exp+=e.amount; if(e.cat) byCat[e.cat]=(byCat[e.cat]||0)+e.amount; byWeek[weekOf(e.date)-1]+=e.amount }
   });
   return {es:es,inc:inc,exp:exp,bySrc:bySrc,byCat:byCat,byWeek:byWeek};
 }
@@ -745,7 +745,7 @@ function noteLines(n){
   return lines;
 }
 function nrm(x){return String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/g,"d").toLowerCase()}
-function entryName(e){if(e.dwho) return "Trả nợ · "+e.dwho; if(e.svback) return "Hoàn quỹ tiết kiệm"; return e.type==="income"?e.cat:(catById(e.cat,cycleOf(e.date))?catById(e.cat,cycleOf(e.date)).name:"Mục đã xoá")}
+function entryName(e){if(e.dwho) return "Trả nợ · "+e.dwho; if(e.svback){var sc=catById(e.cat,cycleOf(e.date)); return "Hoàn quỹ tiết kiệm"+(sc?" · "+sc.name:"")} return e.type==="income"?e.cat:(catById(e.cat,cycleOf(e.date))?catById(e.cat,cycleOf(e.date)).name:"Mục đã xoá")}
 function entryColor(e){if(e.dwho) return "#e3a02e"; if(e.svback) return "#5fa8c9"; return e.type==="income"?"#3f9b73":(catById(e.cat,cycleOf(e.date))?catById(e.cat,cycleOf(e.date)).color:"#cfc3c7")}
 function filteredEntries(){
   var f=S.f, q=nrm(f.q.trim()), ids=Object.keys(f.cats).filter(function(k){return f.cats[k]});
@@ -1524,7 +1524,7 @@ function openPayForm(id){
 function sortedMonths(){
   var set={}; Object.keys(S.entries).forEach(function(k){var d=S.entries[k].date; if(d) set[cycleOf(d)]=1});
   (S.debts||[]).forEach(function(dd){(dd.payments||[]).forEach(function(p){if(p.date&&(dd.dir||"owe")==="owe") set[cycleOf(p.date)]=1})});
-  ((S.sav&&S.sav.txs)||[]).forEach(function(t){if(t.kind==="in"&&t.repays&&t.date) set[cycleOf(t.date)]=1});
+  ((S.sav&&S.sav.txs)||[]).forEach(function(t){if(t.kind==="in"&&t.repays&&t.cat&&t.date) set[cycleOf(t.date)]=1});
   return Object.keys(set).sort();
 }
 function exportData(scope){
@@ -1539,7 +1539,7 @@ function exportData(scope){
   months.forEach(function(m){
     var inc=0,exp=0,per={};
     list.forEach(function(e){ if(cycleOf(e.date)!==m) return;
-      if(e.type==="income") inc+=e.amount; else if(e.bor) return; else if(e.svback||(e.dwho&&!e.cat)) exp+=e.amount; else {exp+=e.amount; per[e.cat]=(per[e.cat]||0)+e.amount}});
+      if(e.type==="income") inc+=e.amount; else if(e.bor) return; else if(e.dwho&&!e.cat) exp+=e.amount; else {exp+=e.amount; per[e.cat]=(per[e.cat]||0)+e.amount}});
     sum.push([m,inc,exp,inc-exp]);
     monthCats(m).forEach(function(c){
       var bud=budgetFor(c,m), sp=per[c.id]||0; delete per[c.id];
@@ -1631,7 +1631,7 @@ function savRow(t){
   h+='<div class="n">'+DOW[d.getDay()]+' '+fdate(t.date)+'</div><div class="tags">';
   if(inn){
     var w=t.repays?savTxById(t.repays):null;
-    if(w) h+='<span class="tag green">Hoàn lại khoản rút '+fdate(w.date)+'</span>';
+    if(w){ h+='<span class="tag green">Hoàn lại khoản rút '+fdate(w.date)+'</span>'; var rc=t.cat?catById(t.cat,cycleOf(t.date)):null; h+=rc?'<span class="tag">Tính vào '+esc(rc.name)+'</span>':'<span class="tag">Không tính vào chi tiêu</span>'; }
   } else if(t.outType==="temp"){
     var o=owedOf(t);
     h+=o>0?'<span class="tag amber">Rút tạm · còn phải hoàn '+fmt.format(o)+'</span>':'<span class="tag green">Rút tạm · đã hoàn đủ ✓</span>';
@@ -1689,14 +1689,14 @@ function openGoalForm(){
 // Mở form gửi bù vào quỹ, đã gắn sẵn với khoản rút tạm đang chọn
 function openSavRefill(id){
   var w=savTxById(id); if(!w) return;
-  SF={id:null,kind:"in",amount:owedOf(w),date:todayStr(),reason:"",outType:"spend",repays:id};
+  SF={id:null,kind:"in",amount:owedOf(w),date:todayStr(),reason:"",outType:"spend",repays:id,cat:""};
   drawSavForm(); $("#modal").classList.add("on");
 }
 var SF=null;
 var QR=["Ốm đau","Mua đồ","Ăn uống","Việc gia đình","Trả nợ","Khẩn cấp"];
 function openSavForm(id){
   var ex=id?savTxById(id):null;
-  SF={id:id||null,kind:ex?ex.kind:"in",amount:ex?ex.amount:0,date:ex?ex.date:todayStr(),reason:ex?ex.reason||"":"",outType:ex&&ex.outType?ex.outType:"spend",repays:ex&&ex.repays?ex.repays:""};
+  SF={id:id||null,kind:ex?ex.kind:"in",amount:ex?ex.amount:0,date:ex?ex.date:todayStr(),reason:ex?ex.reason||"":"",outType:ex&&ex.outType?ex.outType:"spend",repays:ex&&ex.repays?ex.repays:"",cat:ex&&ex.cat?ex.cat:""};
   drawSavForm(); $("#modal").classList.add("on");
   if(!id) setTimeout(function(){var a=$("#sa"); if(a) a.focus()},50);
 }
@@ -1722,6 +1722,10 @@ function drawSavForm(){
       h+='<label class="f">Đây có phải hoàn lại khoản rút tạm?</label><select id="srp" class="in"><option value="">Không, gửi thêm bình thường</option>'
        +outs.sort(function(a,b){return a.date<b.date?-1:1}).map(function(t){return '<option value="'+esc(t.id)+'"'+(SF.repays===t.id?" selected":"")+'>Hoàn lại: '+fdate(t.date)+' · '+esc(t.reason||"Rút")+' · còn '+fmt.format(owedOf(t,SF.id))+'</option>'}).join("")+'</select>';
     }
+    if(SF.repays){
+      var scs=monthCats(cycleOf(SF.date));
+      h+='<label class="f">Trừ vào mục ngân sách</label><div class="chips" id="scat">'+scs.map(function(c){return '<button type="button" class="chip '+(SF.cat===c.id?"on":"")+'" data-c="'+esc(c.id)+'"><span class="dot" style="background:'+esc(c.color)+'"></span>'+esc(c.name)+'</button>'}).join("")+'<button type="button" class="chip '+(!SF.cat?"on":"")+'" data-c="">Không tính vào chi tiêu</button></div><div class="hint">Chọn mục thì khoản hoàn này mới được tính vào chi tiêu của mục đó.</div>';
+    }
     h+='<label class="f">Ghi chú</label><input id="sr" class="in" placeholder="Không bắt buộc" value="'+esc(SF.reason)+'">';
   }
   h+='<div class="actions">'+(SF.id?'<button class="btn ghost" id="sdel" style="flex:.5;color:#d1495b">Xoá</button>':'')+'<button class="btn soft" id="scancel">Huỷ</button><button class="btn" id="ssave">Lưu</button></div>';
@@ -1730,6 +1734,9 @@ function drawSavForm(){
   document.querySelectorAll("#sot .radio").forEach(function(r){r.onclick=function(){keepS();SF.outType=r.dataset.o;drawSavForm()}});
   document.querySelectorAll(".qr").forEach(function(c){c.onclick=function(){$("#sr").value=c.dataset.q}});
   $("#sa").addEventListener("input",function(){var v=parseAmount(this.value),el=$("#sh");el.style.color="";el.textContent=isFinite(v)&&v>0?"= "+money(v)+" · số dư hiện có: "+money(savBalance(SF.id)):"Số dư hiện có: "+money(savBalance(SF.id))});
+  document.querySelectorAll("#scat .chip").forEach(function(b){b.onclick=function(){SF.cat=b.dataset.c;document.querySelectorAll("#scat .chip").forEach(function(x){x.classList.toggle("on",x===b)})}});
+  if($("#srp")) $("#srp").onchange=function(){var o=SF.repays;keepS();if(!SF.repays) SF.cat="";drawSavForm()};
+  if($("#sd")&&inn) $("#sd").onchange=function(){var o=cycleOf(SF.date);keepS();if(SF.repays&&cycleOf(SF.date)!==o){SF.cat="";drawSavForm()}};
   $("#scancel").onclick=closeModal;
   if($("#sdel")) $("#sdel").onclick=function(){
     if(this.dataset.sure){S.sav.txs=S.sav.txs.filter(function(t){return t.id!==SF.id});saveCats("Xoá giao dịch tiết kiệm");closeModal();toast("Đã xoá")}
@@ -1749,7 +1756,7 @@ function drawSavForm(){
       if(a>o) return bad("Chỉ còn phải hoàn "+money(o)+" cho khoản rút này",$("#sa"));
     }
     var obj={id:SF.id||uid(),kind:SF.kind,amount:a,date:SF.date,reason:reason};
-    if(inn){ if(SF.repays) obj.repays=SF.repays } else obj.outType=SF.outType;
+    if(inn){ if(SF.repays){obj.repays=SF.repays; if(SF.cat) obj.cat=SF.cat} } else obj.outType=SF.outType;
     var ex=SF.id?savTxById(SF.id):null;
     if(ex) S.sav.txs[S.sav.txs.indexOf(ex)]=obj; else S.sav.txs.push(obj);
     saveCats(ex?"Sửa giao dịch tiết kiệm":(inn?"Gửi tiết kiệm":"Rút tiết kiệm")); closeModal();
