@@ -238,6 +238,9 @@ html[data-theme="classic"] #fx,html[data-fx="off"] #fx{display:none}
 .tcard span{font-size:11px;color:var(--mute)}
 .togrow{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:14px;font-weight:700}
 .brow{grid-template-columns:30px 1fr 120px 34px}
+.bscroll{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;padding-bottom:6px}
+.brow .in{min-width:0;box-sizing:border-box}
+.brow .bd{padding:10px 8px;font-size:15px;text-overflow:clip}
 .mv{display:flex;flex-direction:column;gap:2px}
 .mv button{border:0;background:var(--sky);color:var(--wine);border-radius:7px;height:19px;font-size:10px;font-weight:800;cursor:pointer;padding:0}
 .mv button:disabled{opacity:.3;cursor:default}
@@ -940,9 +943,10 @@ function budgetHTML(){
   var allB=WL.reduce(function(acc,c){return acc+draftFor(c)},0);
   var SL=slotsFor(S.month);
   var gs=SL.map(function(x){var d=slotDates(x.k,S.month);return {k:x.k,name:x.name,range:dmy(d.from)+" – "+dmy(d.to)}});
-  var grid='grid-template-columns:30px minmax(110px,1fr) '+SL.map(function(){return 'minmax(96px,1fr)'}).join(' ')+' minmax(96px,1fr) 34px';
+  var grid='grid-template-columns:30px minmax(130px,1.2fr) '+SL.map(function(){return 'minmax(112px,1fr)'}).join(' ')+' minmax(112px,1fr) 34px';
+  var gridMin=30+130+(SL.length+1)*112+34+(SL.length+4)*8;
   var h='<div class="card" style="margin-top:0"><h2>Ngân sách '+monthLabel(S.month)+'</h2><div style="font-weight:800;font-size:15px;margin:2px 0 6px">Tổng ngân sách cả tháng: <span id="btop" style="color:var(--wine)">'+money(allB)+'</span></div><div class="hint" style="margin:-2px 0 12px">'+budNote()+' Ngân sách mỗi mục = tổng 3 giai đoạn. Gõ nhanh: 500k, 1.5tr… Dùng ▲▼ để đổi thứ tự.</div>';
-  h+='<div style="display:grid;'+grid+';gap:8px;align-items:end;margin-bottom:6px;font-size:12px;font-weight:800;color:var(--mute)"><div></div><div>Danh mục</div>'+gs.map(function(g){return '<div style="line-height:1.25">'+esc(g.name)+'<br><span style="font-weight:600">'+g.range+'</span></div>'}).join('')+'<div style="text-align:right">Cả mục</div><div></div></div>';
+  h+='<div class="bscroll"><div style="min-width:'+gridMin+'px"><div style="display:grid;'+grid+';gap:8px;align-items:end;margin-bottom:6px;font-size:12px;font-weight:800;color:var(--mute)"><div></div><div>Danh mục</div>'+gs.map(function(g){return '<div style="line-height:1.25">'+esc(g.name)+'<br><span style="font-weight:600">'+g.range+'</span></div>'}).join('')+'<div style="text-align:right">Cả mục</div><div></div></div>';
   h+='<div id="blist">';
   WL.forEach(function(c,i){
     h+='<div class="brow" data-i="'+i+'" style="'+grid+';gap:8px"><div class="mv"><button type="button" class="up" aria-label="Đưa lên"'+(i===0?" disabled":"")+'>▲</button><button type="button" class="dn" aria-label="Đưa xuống"'+(i===WL.length-1?" disabled":"")+'>▼</button></div><input class="in nm" value="'+esc(c.name)+'" placeholder="Tên mục">';
@@ -953,7 +957,7 @@ function budgetHTML(){
   h+='</div>';
   var tot=SL.map(function(x){return WL.reduce(function(acc,c){return acc+phaseVal(c,x.k)},0)});
   var all=tot.reduce(function(acc,t){return acc+t},0);
-  h+='<div style="display:grid;'+grid+';gap:8px;margin-top:6px;font-weight:800;font-size:13px"><div></div><div>Tổng</div>'+tot.map(function(t,j){return '<div id="bt'+j+'">'+money(t)+'</div>'}).join('')+'<div id="btall" style="text-align:right;color:var(--wine)">'+money(all)+'</div><div></div></div>';
+  h+='<div style="display:grid;'+grid+';gap:8px;margin-top:6px;font-weight:800;font-size:13px"><div></div><div>Tổng</div>'+tot.map(function(t,j){return '<div id="bt'+j+'">'+money(t)+'</div>'}).join('')+'<div id="btall" style="text-align:right;color:var(--wine)">'+money(all)+'</div><div></div></div></div></div>';
   h+='<div class="actions"><button class="btn soft" id="addcat">+ Thêm mục</button><button class="btn" id="savecats">Lưu '+monthLabel(S.month)+'</button></div>';
   h+='<div style="margin-top:10px"><button class="btn ghost sm" id="copyprev">Sao chép từ tháng trước</button></div></div>';
   return h;
