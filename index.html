@@ -1063,20 +1063,21 @@ function planSpent(p){
 }
 // Các khoản chi trong giai đoạn mà mục của nó không nằm trong kế hoạch giai đoạn đó
 function planOutList(p){
+  // Chi ngoài kế hoạch = khoản chi trong giai đoạn mà mục GỐC của nó không có trong kế hoạch giai đoạn đó (kể cả khi đã bù vào mục khác)
   var ids={}, out=[];
   p.items.forEach(function(it){ var c=resolveItem(it); ids[c?c.id:it.cat]=1 });
   Object.keys(S.entries).forEach(function(id){
-    var e=S.entries[id]; if(e.type==="income"||!e.date) return;
-    var ec=planEff(e,id,p); if(ec===null) return;
+    var e=S.entries[id]; if(e.type==="income"||!e.date||e.date<p.from||e.date>p.to) return;
     var bw=S.monthly._borrow&&S.monthly._borrow[id], am=e.amount;
     if(bw){ if(bw==="sav"){var rm=getSVA().rem[id]; am=rm===undefined?0:Math.max(0,e.amount-rm)} else am=0 }
-    if(!am||ids[ec]) return;
-    out.push({date:e.date,name:entryName(e)+(chgInfo(id)?" ↔ trừ vào "+chgInfo(id).name:""),note:e.note||"",amount:am});
+    if(!am||ids[e.cat]) return;
+    var ci=chgInfo(id);
+    out.push({date:e.date,name:entryName(e),note:e.note||"",amount:am,chg:ci?ci.name+" · "+ci.slot:""});
   });
   (S.debts||[]).forEach(function(d){ if((d.dir||"owe")!=="owe") return; (d.payments||[]).forEach(function(x){
     if(!x.cat||!x.date||x.date<p.from||x.date>p.to||ids[x.cat]) return;
     var c=catById(x.cat,cycleOf(x.date));
-    out.push({date:x.date,name:"Trả nợ · "+(d.who||"")+(c?" ("+c.name+")":""),note:x.note||"",amount:x.amount});
+    out.push({date:x.date,name:"Trả nợ · "+(d.who||"")+(c?" ("+c.name+")":""),note:x.note||"",amount:x.amount,chg:""});
   }); });
   out.sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:0});
   return out;
@@ -1087,7 +1088,7 @@ function showPlanOut(k){
   if(!L.length) h+='<div class="hint">Không có khoản nào.</div>';
   L.forEach(function(x){
     tot+=x.amount;
-    h+='<div class="row between" style="padding:8px 0;border-top:1px dashed var(--line);align-items:flex-start"><div style="min-width:0"><div style="font-weight:700">'+esc(x.name)+'</div><div class="hint" style="margin:2px 0 0">'+dmy(x.date)+(x.note?' · '+esc(x.note):'')+'</div></div><b style="white-space:nowrap;margin-left:10px;color:#d1495b">'+money(x.amount)+'</b></div>';
+    h+='<div class="row between" style="padding:8px 0;border-top:1px dashed var(--line);align-items:flex-start"><div style="min-width:0"><div style="font-weight:700">'+esc(x.name)+'</div><div class="hint" style="margin:2px 0 0">'+dmy(x.date)+(x.note?' · '+esc(x.note):'')+'</div>'+(x.chg?'<div class="hint" style="margin:2px 0 0;color:#3f9b73;font-weight:700">↔ đã bù bằng '+esc(x.chg)+'</div>':'')+'</div><b style="white-space:nowrap;margin-left:10px;color:#d1495b">'+money(x.amount)+'</b></div>';
   });
   if(L.length) h+='<div class="row between" style="padding-top:10px;border-top:1.5px solid var(--line);font-weight:800"><span>Tổng</span><span style="color:#d1495b">'+money(tot)+'</span></div>';
   h+='<div class="actions"><button class="btn" id="pocl">Đóng</button></div>';
@@ -1138,9 +1139,9 @@ function plansHomeHTML(){
       h+='<div style="margin-top:9px"><div class="row between" style="font-size:13px;align-items:baseline"><span><b>'+esc(c?c.name:(it.name||"Mục đã xoá"))+'</b> <span style="font-size:11px;color:var(--mute)">'+short(spent)+' / '+short(eff)+'</span></span><span class="'+(left<0?"neg":"")+'" style="font-weight:800;font-size:13px;color:'+(left<0?"":col.tx)+'">'+(left<0?"vượt ":"còn ")+money(Math.abs(left))+'</span></div>';
       h+='<div class="bar" style="height:7px;margin:4px 0 0;background:rgba(255,255,255,.85)"><i class="'+cls+'" style="width:'+pct+'%;'+(cls?'':'background:'+col.ac)+'"></i></div></div>';
     });
-    var out=sp.tot-usedIn;
+    var ol=planOutList(p), out=ol.reduce(function(a,x){return a+x.amount},0), outBu=ol.reduce(function(a,x){return a+(x.chg?x.amount:0)},0);
     h+='<div class="row between" style="margin-top:12px;padding-top:8px;border-top:1px dashed '+col.bd+';font-size:13px"><span>Tổng kế hoạch <b>'+money(planned)+'</b></span><span class="'+(usedIn>planned?"neg":"")+'">Đã tiêu <b>'+money(usedIn)+'</b></span></div>';
-    if(out>0) h+='<div class="hint planout" data-k="'+p.k+'" role="button" tabindex="0" style="color:#d1495b;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">⚠ Chi ngoài kế hoạch trong giai đoạn này: <b>'+money(out)+'</b> <span style="font-weight:800">· Xem chi tiết ›</span></div>';
+    if(out>0) h+='<div class="hint planout" data-k="'+p.k+'" role="button" tabindex="0" style="color:#d1495b;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">⚠ Chi ngoài kế hoạch trong giai đoạn này: <b>'+money(out)+'</b>'+(outBu?' <span style="color:var(--mute)">(đã bù '+money(outBu)+')</span>':'')+' <span style="font-weight:800">· Xem chi tiết ›</span></div>';
     h+='</div>';
   });
   return h+'</div>';
