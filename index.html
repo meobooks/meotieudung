@@ -569,12 +569,12 @@ function saveEntry(e){
   var bm=S.monthly._borrow=S.monthly._borrow||{}, hadB=!!bm[e.id];
   if(e.debtId) bm[e.id]=e.debtId; else delete bm[e.id];
   var cm=S.monthly._chg=S.monthly._chg||{}, hadC=!!cm[e.id];
-  if(e.chg&&e.type==="expense") cm[e.id]=e.chg; else delete cm[e.id];
+  if(e.chg&&e.chg.length&&e.type==="expense") cm[e.id]=e.chg; else delete cm[e.id];
   S.entries[e.id]={type:e.type,date:e.date,cat:e.cat,amount:e.amount,note:e.note||""};
   commitState();
   render();
   var p=store.save(e.id,{date:e.date,type:e.type,cat:e.cat,amount:e.amount,note:e.note||""}).catch(function(){toast("Chưa lưu được, thử lại nhé")});
-  if(fz||hadB||e.debtId||hadC||e.chg) store.save("settings",{cats:{list:S.cats,monthly:S.monthly,debts:S.debts,sav:S.sav,book:S.book,pending:S.pending}}).catch(function(){toast("Chưa lưu được ngân sách tháng, thử lại nhé")});
+  if(fz||hadB||e.debtId||hadC||(e.chg&&e.chg.length)) store.save("settings",{cats:{list:S.cats,monthly:S.monthly,debts:S.debts,sav:S.sav,book:S.book,pending:S.pending}}).catch(function(){toast("Chưa lưu được ngân sách tháng, thử lại nhé")});
   return p;
 }
 function deleteEntry(id){
@@ -823,7 +823,7 @@ function svRefInfo(e){
 function rowHTML(e){
   var inc=e.type==="income";
   return '<div class="er" data-id="'+esc(e.id)+'"><span class="dot" style="background:'+esc(entryColor(e))+'"></span>'
-    +'<div class="mid"><div class="c">'+esc(entryName(e))+(e.bor&&srcOk(e.bor)?' <span class="tag amber" style="font-size:10px;padding:1px 7px">'+(e.bor==="sav"?"🏦 từ tiết kiệm"+(getSVA().rem[e.id]!==undefined?(getSVA().rem[e.id]>0?" · còn "+fmt.format(getSVA().rem[e.id])+" chưa hoàn":" · đã hoàn ✓"):""):"🐷 từ nợ "+esc(srcWho(e.bor)))+'</span>':'')+(chgInfo(e.id)?' <span class="tag" style="font-size:10px;padding:1px 7px;background:#eaf6ee;color:#3f9b73">↔ trừ vào '+esc(chgInfo(e.id).name)+' · '+esc(chgInfo(e.id).slot)+'</span>':'')+'</div>'+svRefInfo(e)+noteBlock(e)+'</div>'
+    +'<div class="mid"><div class="c">'+esc(entryName(e))+(e.bor&&srcOk(e.bor)?' <span class="tag amber" style="font-size:10px;padding:1px 7px">'+(e.bor==="sav"?"🏦 từ tiết kiệm"+(getSVA().rem[e.id]!==undefined?(getSVA().rem[e.id]>0?" · còn "+fmt.format(getSVA().rem[e.id])+" chưa hoàn":" · đã hoàn ✓"):""):"🐷 từ nợ "+esc(srcWho(e.bor)))+'</span>':'')+(chgInfo(e.id)?' <span class="tag" style="font-size:10px;padding:1px 7px;background:#eaf6ee;color:#3f9b73">↔ bù: '+esc(chgText(e.id,true))+'</span>':'')+'</div>'+svRefInfo(e)+noteBlock(e)+'</div>'
     +'<div class="a '+(inc?"pos":"")+'">'+(inc?"+":"")+fmt.format(e.amount)+'</div></div>';
 }
 function weekOpen(w){
@@ -1035,33 +1035,39 @@ function resolveItem(it){
   return null;
 }
 function dmy(d){var a=String(d||"").split("-");return a.length===3?(+a[2])+"/"+(+a[1]):""}
-// Khoản chi có thể "bù": tính vào ngân sách của mục khác / giai đoạn khác (S.monthly._chg[id]="k|catId"); tên mục của khoản chi giữ nguyên.
-// Trả về mục dùng để tính trong giai đoạn p, hoặc null nếu khoản này không thuộc giai đoạn p.
-function planEff(e,id,p){
-  var ch=S.monthly._chg&&S.monthly._chg[id];
-  if(ch){ var a=String(ch).split("|"); if(cycleOf(e.date)!==S.month||a[0]!==p.k) return null; return a[1] }
-  if(e.date<p.from||e.date>p.to) return null;
-  return e.cat;
+// Khoản chi có thể "bù": một phần (hoặc cả) số tiền tính vào ngân sách của mục khác / giai đoạn khác
+// (S.monthly._chg[id] = [{k,cat,amount}]; dạng cũ là chuỗi "k|catId" = bù cả khoản). Tên mục của khoản chi giữ nguyên.
+function chgParts(id,am){
+  var ch=S.monthly._chg&&S.monthly._chg[id]; if(!ch) return {parts:[],rem:am};
+  var l=Array.isArray(ch)?ch:(function(a){return [{k:a[0],cat:a[1],amount:null}]})(String(ch).split("|"));
+  var left=am, parts=[];
+  l.forEach(function(x){ var a=(x.amount==null)?left:Math.min(x.amount,left); if(!(a>0)) return; left-=a; parts.push({k:x.k,cat:x.cat,amount:a}) });
+  return {parts:parts,rem:left};
 }
 function chgInfo(id){
-  var ch=S.monthly._chg&&S.monthly._chg[id]; if(!ch) return null;
-  var a=String(ch).split("|"), c=catById(a[1]);
-  return {k:a[0],cat:a[1],name:c?c.name:"Mục đã xoá",slot:slotName(a[0])};
+  var e=S.entries[id]; if(!e) return null;
+  var r=chgParts(id,e.amount); if(!r.parts.length) return null;
+  return r.parts.map(function(x){var c=catById(x.cat); return {name:c?c.name:"Mục đã xoá",slot:slotName(x.k),amount:x.amount}});
+}
+function chgText(id,withAmt){
+  var l=chgInfo(id); if(!l) return "";
+  return l.map(function(x){return x.name+" ("+x.slot+")"+(withAmt?" "+short(x.amount):"")}).join(" · ");
 }
 function planSpent(p){
   var by={},tot=0;
+  function add(c,a){ by[c]=(by[c]||0)+a; tot+=a }
   Object.keys(S.entries).forEach(function(id){
     var e=S.entries[id]; if(e.type==="income"||!e.date) return;
-    var ec=planEff(e,id,p); if(ec===null) return;
     var bw=S.monthly._borrow&&S.monthly._borrow[id], am=e.amount;
     if(bw){ if(bw==="sav"){var rm=getSVA().rem[id]; am=rm===undefined?0:Math.max(0,e.amount-rm)} else am=0 }
     if(!am) return;
-    by[ec]=(by[ec]||0)+am; tot+=am;
+    var r=chgParts(id,am);
+    if(cycleOf(e.date)===S.month) r.parts.forEach(function(x){ if(x.k===p.k) add(x.cat,x.amount) });
+    if(r.rem>0&&e.date>=p.from&&e.date<=p.to) add(e.cat,r.rem);
   });
-  (S.debts||[]).forEach(function(d){ if((d.dir||"owe")!=="owe") return; (d.payments||[]).forEach(function(x){ if(!x.cat||!x.date||x.date<p.from||x.date>p.to) return; by[x.cat]=(by[x.cat]||0)+x.amount; tot+=x.amount; }); });
+  (S.debts||[]).forEach(function(d){ if((d.dir||"owe")!=="owe") return; (d.payments||[]).forEach(function(x){ if(!x.cat||!x.date||x.date<p.from||x.date>p.to) return; add(x.cat,x.amount); }); });
   return {by:by,tot:tot};
 }
-// Các khoản chi trong giai đoạn mà mục của nó không nằm trong kế hoạch giai đoạn đó
 function planOutList(p){
   // Chi ngoài kế hoạch = khoản chi trong giai đoạn mà mục GỐC của nó không có trong kế hoạch giai đoạn đó (kể cả khi đã bù vào mục khác)
   var ids={}, out=[];
@@ -1071,8 +1077,7 @@ function planOutList(p){
     var bw=S.monthly._borrow&&S.monthly._borrow[id], am=e.amount;
     if(bw){ if(bw==="sav"){var rm=getSVA().rem[id]; am=rm===undefined?0:Math.max(0,e.amount-rm)} else am=0 }
     if(!am||ids[e.cat]) return;
-    var ci=chgInfo(id);
-    out.push({date:e.date,name:entryName(e),note:e.note||"",amount:am,chg:ci?ci.name+" · "+ci.slot:""});
+    out.push({date:e.date,name:entryName(e),note:e.note||"",amount:am,chg:chgText(id,true)});
   });
   (S.debts||[]).forEach(function(d){ if((d.dir||"owe")!=="owe") return; (d.payments||[]).forEach(function(x){
     if(!x.cat||!x.date||x.date<p.from||x.date>p.to||ids[x.cat]) return;
@@ -1301,6 +1306,15 @@ function showText(t){
 var F=null;
 var HINT='Cộng nhiều món: 64+22,5+14 · Gõ nhanh: 50k, 1.5tr';
 function getK(){try{return localStorage.getItem('sgc-k')==='1'}catch(e){return false}}
+function chgItems(k,m){
+  var l=monthCats(m), out=[];
+  slotPlan(k,m).items.forEach(function(it){
+    var c=null,i2; for(i2=0;i2<l.length;i2++) if(l[i2].id===it.cat){c=l[i2];break}
+    if(!c&&it.name){var nn=it.name.trim().toLowerCase(); for(i2=0;i2<l.length;i2++) if(l[i2].name.trim().toLowerCase()===nn){c=l[i2];break}}
+    if(c&&!out.some(function(o){return o.id===c.id})) out.push(c);
+  });
+  return out;
+}
 function openForm(id){
   if(id&&/^(pay|sv):/.test(String(id))){toast("Khoản này sửa ở tab Sổ nợ hoặc Tiết kiệm");return}
   var ex=id?S.entries[id]:null;
@@ -1308,7 +1322,11 @@ function openForm(id){
   var defDate=cycleOf(today)===S.month?today:cycleStart(S.month);
   F={k:getK(),id:id||null,type:ex?ex.type:"expense",date:ex?ex.date:defDate,cat:ex?ex.cat:(monthCats(cycleOf(defDate))[0]?monthCats(cycleOf(defDate))[0].id:""),amount:ex?ex.amount:0,note:ex?ex.note||"":""};
   F.debtId=(ex&&S.monthly._borrow&&S.monthly._borrow[id])||null;
-  F.chg=(ex&&S.monthly._chg&&S.monthly._chg[id])||"";
+  F.chg=[];
+  if(ex&&S.monthly._chg&&S.monthly._chg[id]){
+    var rc=chgParts(id,ex.amount).parts;
+    F.chg=rc.map(function(x){return {k:x.k,cat:x.cat,amt:fmt.format(x.amount)}});
+  }
   if(F.type==="income"&&!ex) F.cat=INCOME_SRC[0];
   drawForm(); $("#modal").classList.add("on");
   setTimeout(function(){var a=$("#fa");if(a&&!id)a.focus()},50);
@@ -1337,14 +1355,17 @@ function drawForm(){
     }
   }
   if(F.type==="expense"&&F.date){
-    var cm0=cycleOf(F.date), opts='';
-    SLOTS.forEach(function(x){ slotPlan(x.k,cm0).items.forEach(function(it){
-      var l=monthCats(cm0), c=null, i2; for(i2=0;i2<l.length;i2++) if(l[i2].id===it.cat){c=l[i2];break}
-      if(!c&&it.name){var nn=it.name.trim().toLowerCase(); for(i2=0;i2<l.length;i2++) if(l[i2].name.trim().toLowerCase()===nn){c=l[i2];break}}
-      if(!c) return;
-      var v=x.k+"|"+c.id; opts+='<option value="'+esc(v)+'"'+(F.chg===v?" selected":"")+'>'+esc(c.name)+' · '+esc(slotName(x.k))+'</option>';
-    }) });
-    if(opts) h+='<label class="f">Bù: trừ vào ngân sách của mục khác (không đổi tên khoản chi)</label><select id="fchg" class="in"><option value="">— Không bù: tính vào mục của khoản này —</option>'+opts+'</select>';
+    var cm0=cycleOf(F.date);
+    h+='<label class="f">Bù từ mục khác</label><div class="hint" style="margin:-2px 0 6px">Lấy tiền ở mục khác trong kế hoạch để trả cho khoản này. Tên khoản chi giữ nguyên; phần không bù vẫn tính vào mục của khoản này.</div>';
+    F.chg.forEach(function(r,i){
+      var its=chgItems(r.k,cm0);
+      h+='<div class="cgrow" data-i="'+i+'" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px;padding:8px;border:1.5px dashed var(--line);border-radius:12px">'
+        +'<select class="in cg-k">'+SLOTS.map(function(x){return '<option value="'+x.k+'"'+(r.k===x.k?' selected':'')+'>'+esc(slotName(x.k))+'</option>'}).join('')+'</select>'
+        +'<select class="in cg-c">'+its.map(function(c){return '<option value="'+esc(c.id)+'"'+(r.cat===c.id?' selected':'')+'>'+esc(c.name)+'</option>'}).join('')+(its.length?'':'<option value="">(giai đoạn chưa có mục)</option>')+'</select>'
+        +'<input class="in cg-a" inputmode="text" autocomplete="off" placeholder="Số tiền bù" value="'+esc(r.amt||"")+'">'
+        +'<button type="button" class="x cg-x" aria-label="Xoá dòng bù">✕ Bỏ</button></div>';
+    });
+    h+='<button type="button" class="btn soft sm" id="cgadd">+ Thêm mục bù</button>';
   }
   h+='<label class="f">Ngày</label><input id="fd" type="date" class="in" value="'+esc(F.date)+'">';
   h+='<label class="f">Ghi chú</label><textarea id="fn" class="in" rows="5" style="resize:vertical;line-height:1.5" placeholder="Mỗi món một dòng, ví dụ:&#10;- Móc phơi 22,5&#10;- Miếng lót bồn cầu 14">'+esc(F.note)+'</textarea><div class="hint">Bấm Enter để xuống dòng, ghi từng món một dòng.</div>';
@@ -1359,6 +1380,15 @@ function drawForm(){
   document.querySelectorAll(".dchip").forEach(function(b){b.onclick=function(){
     keepFields(); F.debtId=b.dataset.d||null; drawForm();
   }});
+  document.querySelectorAll(".cg-k").forEach(function(sel){sel.onchange=function(){
+    keepFields(); var i=+sel.closest(".cgrow").dataset.i, its=chgItems(F.chg[i].k,cycleOf(F.date)); F.chg[i].cat=its[0]?its[0].id:""; drawForm();
+  }});
+  document.querySelectorAll(".cg-x").forEach(function(b){b.onclick=function(){ keepFields(); F.chg.splice(+b.closest(".cgrow").dataset.i,1); drawForm() }});
+  if($("#cgadd")) $("#cgadd").onclick=function(){
+    keepFields(); var m=cycleOf(F.date), t=ymd(new Date()), k0="a";
+    SLOTS.forEach(function(x){var d=slotDates(x.k,m); if(t>=d.from&&t<=d.to) k0=x.k});
+    var its=chgItems(k0,m); F.chg.push({k:k0,cat:its[0]?its[0].id:"",amt:""}); drawForm();
+  };
   function liveHint(){
     var v=parseAmount($("#fa").value,$("#fk").checked); var h=$("#fh"); h.style.color="";
     h.textContent=isFinite(v)&&v>0?"= "+money(v):HINT;
@@ -1373,7 +1403,15 @@ function drawForm(){
     if(!isFinite(a)||a<=0){ $("#fh").textContent="Nhập số tiền hợp lệ nhé"; $("#fh").style.color="#d1495b"; $("#fa").focus(); return }
     if(!F.date){ $("#fd").focus(); return }
     if(!F.cat){ $("#fh").textContent="Hãy tạo mục chi tiêu ở tab Ngân sách trước"; return }
-    var e={id:F.id||uid(),type:F.type,date:F.date,cat:F.cat,amount:a,note:F.note.trim(),debtId:F.type==="expense"?F.debtId:null,chg:F.type==="expense"?(F.chg||""):""};
+    var cg=[], sum=0;
+    if(F.type==="expense") for(var q=0;q<F.chg.length;q++){
+      var r=F.chg[q]; if(!r.cat) continue;
+      var v=parseAmount(r.amt,F.k);
+      if(!isFinite(v)||v<=0){ $("#fh").textContent="Nhập số tiền cho dòng bù (hoặc bấm ✕ Bỏ)"; $("#fh").style.color="#d1495b"; return }
+      cg.push({k:r.k,cat:r.cat,amount:v}); sum+=v;
+    }
+    if(sum>a){ $("#fh").textContent="Tổng tiền bù ("+money(sum)+") vượt số tiền khoản chi ("+money(a)+")"; $("#fh").style.color="#d1495b"; $("#fh").scrollIntoView({block:"center"}); return }
+    var e={id:F.id||uid(),type:F.type,date:F.date,cat:F.cat,amount:a,note:F.note.trim(),debtId:F.type==="expense"?F.debtId:null,chg:cg};
     S.month=cycleOf(F.date);
     saveEntry(e); closeModal(); toast("Đã lưu ✓");
   };
@@ -1381,7 +1419,8 @@ function drawForm(){
 function keepFields(){
   var a=$("#fa"),d=$("#fd"),n=$("#fn");
   var k=$("#fk"); if(k) F.k=k.checked;
-  var cg=$("#fchg"); if(cg) F.chg=cg.value;
+  var rws=document.querySelectorAll(".cgrow");
+  if(rws.length||$("#cgadd")) F.chg=Array.prototype.map.call(rws,function(r){return {k:r.querySelector(".cg-k").value,cat:r.querySelector(".cg-c").value,amt:r.querySelector(".cg-a").value}});
   if(a){var v=parseAmount(a.value,F.k);F.amount=isFinite(v)&&v>0?v:0}
   if(d)F.date=d.value; if(n)F.note=n.value;
 }
