@@ -1072,11 +1072,48 @@ function showPlanOut(k){
     h+='<div class="row between" style="padding:8px 0;border-top:1px dashed var(--line);align-items:flex-start"><div style="min-width:0"><div style="font-weight:700">'+esc(x.name)+'</div><div class="hint" style="margin:2px 0 0">'+dmy(x.date)+(x.note?' · '+esc(x.note):'')+'</div></div><b style="white-space:nowrap;margin-left:10px;color:#d1495b">'+money(x.amount)+'</b></div>';
   });
   if(L.length) h+='<div class="row between" style="padding-top:10px;border-top:1.5px solid var(--line);font-weight:800"><span>Tổng</span><span style="color:#d1495b">'+money(tot)+'</span></div>';
+  var cv=offCover(p); if(cv>0) h+='<div class="hint" style="margin-top:6px">Đã bù <b>'+money(cv)+'</b> từ mục trong kế hoạch → còn ngoài kế hoạch <b>'+money(Math.max(0,tot-cv))+'</b></div>';
   h+='<div class="actions"><button class="btn" id="pocl">Đóng</button></div>';
   $("#sheet").innerHTML=h; $("#modal").classList.add("on"); $("#pocl").onclick=closeModal;
 }
 document.addEventListener("click",function(ev){
   var t=ev.target.closest&&ev.target.closest(".planout"); if(t) showPlanOut(t.dataset.k);
+});
+// ---- Bù khoản: dùng tiền của mục này bù cho mục kia (chỉ chỉnh ngân sách giai đoạn, không đổi mục của các khoản chi) ----
+function offsetsIn(p){return (S.monthly._offsets||[]).filter(function(o){return o.date>=p.from&&o.date<=p.to})}
+function offsetAdj(p){var a={}; offsetsIn(p).forEach(function(o){a[o.to]=(a[o.to]||0)+o.amount; a[o.from]=(a[o.from]||0)-o.amount}); return a}
+function planCids(p){var ids={}; p.items.forEach(function(it){var c=resolveItem(it); ids[c?c.id:it.cat]=1}); return ids}
+// phần "chi ngoài kế hoạch" đã được bù bằng tiền của mục trong kế hoạch
+function offCover(p){var ids=planCids(p), a=offsetAdj(p), t=0; Object.keys(a).forEach(function(k){ if(!ids[k]&&a[k]>0) t+=a[k] }); return t}
+function openOffset(k){
+  var p=slotPlan(k), adj=offsetAdj(p), sp=planSpent(p), cats=monthCats(), t=ymd(new Date());
+  var dt=t<p.from?p.from:(t>p.to?p.to:t);
+  var src=p.items.map(function(it){var c=resolveItem(it); return c?{id:c.id,name:c.name,left:it.amount+(adj[c.id]||0)-(sp.by[c.id]||0)}:null}).filter(Boolean);
+  if(!src.length){toast("Giai đoạn này chưa có mục nào để bù");return}
+  var h='<h3>↔ Bù khoản · '+esc(slotName(k))+'</h3><div class="hint" style="margin:-4px 0 6px">Dùng tiền của mục này bù cho mục kia. Chỉ chỉnh ngân sách giai đoạn, tên và mục của các khoản chi giữ nguyên.</div>';
+  h+='<label class="f">Lấy tiền từ mục</label><select id="of_from" class="in">'+src.map(function(x){return '<option value="'+esc(x.id)+'">'+esc(x.name)+' (còn '+money(x.left)+')</option>'}).join('')+'</select>';
+  h+='<label class="f">Bù cho mục</label><select id="of_to" class="in">'+cats.map(function(c,i){return '<option value="'+esc(c.id)+'"'+(i===1?' selected':'')+'>'+esc(c.name)+'</option>'}).join('')+'</select>';
+  h+='<label class="f">Số tiền</label><input id="of_amt" class="in amt" inputmode="text" autocomplete="off" placeholder="vd: 20k hoặc 20000">';
+  h+='<label class="f">Ngày</label><input id="of_date" class="in" type="date" min="'+p.from+'" max="'+p.to+'" value="'+dt+'">';
+  h+='<label class="f">Ghi chú (không bắt buộc)</label><input id="of_note" class="in" placeholder="vd: bù tiền ăn">';
+  h+='<div class="actions"><button class="btn soft" id="of_c">Huỷ</button><button class="btn" id="of_s">Lưu</button></div>';
+  $("#sheet").innerHTML=h; $("#modal").classList.add("on");
+  $("#of_c").onclick=closeModal;
+  $("#of_s").onclick=function(){
+    var f=$("#of_from").value, to=$("#of_to").value, a=parseAmount($("#of_amt").value,true), d=$("#of_date").value;
+    if(f===to){toast("Hai mục phải khác nhau");return}
+    if(!isFinite(a)||a<=0){toast("Nhập số tiền hợp lệ");return}
+    if(!d||d<p.from||d>p.to){toast("Ngày phải nằm trong giai đoạn "+dmy(p.from)+" – "+dmy(p.to));return}
+    (S.monthly._offsets=S.monthly._offsets||[]).push({id:uid(),date:d,from:f,to:to,amount:a,note:$("#of_note").value.trim()});
+    saveCats("Bù khoản"); closeModal();
+  };
+}
+document.addEventListener("click",function(ev){
+  var b=ev.target.closest&&ev.target.closest(".offadd"); if(b){openOffset(b.dataset.k);return}
+  var x=ev.target.closest&&ev.target.closest(".offdel"); if(x){
+    var l=S.monthly._offsets||[]; S.monthly._offsets=l.filter(function(o){return o.id!==x.dataset.id});
+    saveCats("Xoá bù khoản"); render();
+  }
 });
 function planStatus(p){
   var t=ymd(new Date());
@@ -1108,21 +1145,29 @@ function plansHomeHTML(){
   var L=SLOTS.map(function(x){return slotPlan(x.k)}).filter(function(p){return p.items.length}); if(!L.length) return "";
   var h='<div class="card"><h2>Kế hoạch chi theo giai đoạn</h2>';
   L.forEach(function(p){
-    var col=PCOL[p.k], sp=planSpent(p), st=planStatus(p), planned=0, usedIn=0;
+    var col=PCOL[p.k], sp=planSpent(p), st=planStatus(p), planned=0, usedIn=0, adj=offsetAdj(p);
     h+='<div style="background:'+col.bg+';border:1px solid '+col.bd+';border-radius:16px;padding:12px;margin-top:10px">';
     h+='<div class="row between">'+'<div>'+slotChip(p.k)+(p.rep?' <span style="font-size:11px;color:var(--mute);font-weight:700">🔁 mỗi tháng</span>':'')+'</div><div style="font-size:12px;font-weight:800;color:'+st.c+'">'+st.t+'</div></div>';
     h+='<div class="hint" style="margin:4px 0 4px">'+dmy(p.from)+' → '+dmy(p.to)+(p.note?' · '+esc(p.note):'')+'</div>';
     p.items.forEach(function(it){
-      var c=resolveItem(it), cid=c?c.id:it.cat, spent=sp.by[cid]||0, left=it.amount-spent;
+      var c=resolveItem(it), cid=c?c.id:it.cat, spent=sp.by[cid]||0, ad=adj[cid]||0, eff=it.amount+ad, left=eff-spent;
       planned+=it.amount; usedIn+=spent;
-      var pct=it.amount?Math.min(100,spent/it.amount*100):(spent?100:0);
-      var cls=it.amount&&spent>it.amount?"over":(it.amount&&spent/it.amount>=.8?"warn":"");
-      h+='<div style="margin-top:9px"><div class="row between" style="font-size:13px;align-items:baseline"><span><b>'+esc(c?c.name:(it.name||"Mục đã xoá"))+'</b> <span style="font-size:11px;color:var(--mute)">'+short(spent)+' / '+short(it.amount)+'</span></span><span class="'+(left<0?"neg":"")+'" style="font-weight:800;font-size:13px;color:'+(left<0?"":col.tx)+'">'+(left<0?"vượt ":"còn ")+money(Math.abs(left))+'</span></div>';
+      var pct=eff>0?Math.min(100,spent/eff*100):(spent?100:0);
+      var cls=eff>0&&spent>eff?"over":(eff>0&&spent/eff>=.8?"warn":"");
+      h+='<div style="margin-top:9px"><div class="row between" style="font-size:13px;align-items:baseline"><span><b>'+esc(c?c.name:(it.name||"Mục đã xoá"))+'</b> <span style="font-size:11px;color:var(--mute)">'+short(spent)+' / '+short(eff)+'</span>'+(ad?' <span style="font-size:10px;font-weight:800;color:'+(ad>0?'#3f9b73':'#d1495b')+'">↔ '+(ad>0?'+':'−')+short(Math.abs(ad))+'</span>':'')+'</span><span class="'+(left<0?"neg":"")+'" style="font-weight:800;font-size:13px;color:'+(left<0?"":col.tx)+'">'+(left<0?"vượt ":"còn ")+money(Math.abs(left))+'</span></div>';
       h+='<div class="bar" style="height:7px;margin:4px 0 0;background:rgba(255,255,255,.85)"><i class="'+cls+'" style="width:'+pct+'%;'+(cls?'':'background:'+col.ac)+'"></i></div></div>';
     });
-    var out=sp.tot-usedIn;
+    var out=Math.max(0,sp.tot-usedIn-offCover(p));
     h+='<div class="row between" style="margin-top:12px;padding-top:8px;border-top:1px dashed '+col.bd+';font-size:13px"><span>Tổng kế hoạch <b>'+money(planned)+'</b></span><span class="'+(usedIn>planned?"neg":"")+'">Đã tiêu <b>'+money(usedIn)+'</b></span></div>';
     if(out>0) h+='<div class="hint planout" data-k="'+p.k+'" role="button" tabindex="0" style="color:#d1495b;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">⚠ Chi ngoài kế hoạch trong giai đoạn này: <b>'+money(out)+'</b> <span style="font-weight:800">· Xem chi tiết ›</span></div>';
+    var ol=offsetsIn(p);
+    if(ol.length){
+      h+='<div style="margin-top:8px;font-size:12px">';
+      ol.forEach(function(o){var a=catById(o.from),b=catById(o.to);
+        h+='<div class="row between" style="padding:3px 0;align-items:center"><span style="min-width:0">↔ <b>'+esc(a?a.name:"Mục đã xoá")+'</b> → <b>'+esc(b?b.name:"Mục đã xoá")+'</b> '+short(o.amount)+' <span style="color:var(--mute)">· '+dmy(o.date)+(o.note?' · '+esc(o.note):'')+'</span></span><button type="button" class="offdel" data-id="'+esc(o.id)+'" aria-label="Xoá bù" style="border:0;background:none;color:#d1495b;font-weight:800;cursor:pointer;padding:2px 8px">✕</button></div>'});
+      h+='</div>';
+    }
+    h+='<div style="margin-top:8px"><button type="button" class="btn soft sm offadd" data-k="'+p.k+'">↔ Bù khoản</button></div>';
     h+='</div>';
   });
   return h+'</div>';
