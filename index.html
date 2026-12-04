@@ -110,9 +110,9 @@ label.f{display:block;font-size:12px;font-weight:800;color:var(--wine);margin:10
 .badge.late{background:#fbeaee;color:var(--red);border-color:#f3c3cc}
 .pitem{background:#fff;border:1px dashed #e3c97a;border-radius:14px;padding:10px 12px;margin-bottom:8px}
 .pitem .nm{font-weight:800;font-size:14px}
-.plan-item{background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:8px}
-.plan-item.is-done{opacity:.72}
-.plan-item.is-done .nm{text-decoration:line-through;color:var(--mute)}
+.dt-item{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px dashed var(--line)}
+.dt-item.is-done{opacity:.72}
+.dt-item.is-done .nm{text-decoration:line-through;color:var(--mute)}
 .ptick{flex:none;width:26px;height:26px;border-radius:50%;border:2px solid var(--pink-d);background:#fff;color:#fff;font-weight:900;font-size:14px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;margin-top:1px}
 .ptick.on{background:var(--wine);border-color:var(--wine)}
 .plan-toggle{border:0;background:none;padding:0;width:100%;text-align:left;font-weight:800;font-size:14px;color:var(--wine);cursor:pointer}
@@ -412,7 +412,7 @@ async function loadAll(){
   if(s.data&&s.data.cats){
     var v=s.data.cats;
     if(Array.isArray(v)){ if(v.length) S.cats=v; S.monthly={}; S.debts=[]; S.sav={goal:0,txs:[]}; S.book={name:"Sổ ghi chép",icon:"📒"}; S.pending=[]; S.dutinh=[] }
-    else { if(v.list&&v.list.length) S.cats=v.list; S.monthly=v.monthly||{}; S.debts=v.debts||[]; S.sav=v.sav||{goal:0,txs:[]}; S.book=v.book||{name:"Sổ ghi chép",icon:"📒"}; S.pending=v.pending||[]; S.dutinh=v.dutinh||[] }
+    else { if(v.list&&v.list.length) S.cats=v.list; S.monthly=v.monthly||{}; S.debts=v.debts||[]; S.sav=v.sav||{goal:0,txs:[]}; S.book=v.book||{name:"Sổ ghi chép",icon:"📒"}; S.pending=v.pending||[]; S.dutinh=dtMigrate(v.dutinh) }
   }
   commitState();
 }
@@ -1535,80 +1535,125 @@ function drawPendForm(){
 }
 
 /* ---------- Dự tính ---------- */
-// Khoản tiêu đã dự trù (ví dụ tốt nghiệp) — tiền khác quỹ dự phòng, KHÔNG ghi vào Nhật ký hay tính vào chi tiêu
-function dtItemHTML(p){
-  var lb=p.done?"Bỏ đánh dấu":"Đánh dấu đã xong";
-  return '<div class="plan-item'+(p.done?' is-done':'')+'"><div class="row" style="gap:10px;align-items:flex-start">'
-    +'<button class="ptick'+(p.done?' on':'')+'" data-pdone="'+esc(p.id)+'" title="'+lb+'" aria-label="'+lb+'">'+(p.done?"✓":"")+'</button>'
-    +'<div style="flex:1;min-width:0"><div class="row between"><div class="nm">'+esc(p.name)+'</div>'+(p.amount?'<b style="white-space:nowrap">'+money(p.amount)+'</b>':'')+'</div>'
-    +(p.note?'<div class="n">'+esc(p.note)+'</div>':'')
-    +'<div class="btns"><button class="btn sm ghost" data-pledit="'+esc(p.id)+'">Sửa</button></div></div></div></div>';
+// Mỗi nhóm dự tính (vd: Tốt nghiệp) gồm nhiều khoản; tick từng khoản. Khi xong hết khoản thì nhóm thu gọn sang "Đã xong".
+// Tiền ở đây KHÔNG ghi vào Nhật ký và KHÔNG tính vào chi tiêu.
+function dtMigrate(list){
+  return (list||[]).map(function(g){
+    if(g.items) return g;
+    return {id:g.id,name:g.name,note:g.note||"",items:[{id:g.id+"-1",name:g.name,amount:g.amount||0,note:"",done:!!g.done}]};
+  });
+}
+function dtGroupDone(g){return g.items.length>0 && g.items.every(function(i){return i.done})}
+function dtOpenSum(g){return g.items.reduce(function(a,i){return a+(i.done?0:(i.amount||0))},0)}
+function dtFind(gid){var r=null;(S.dutinh||[]).forEach(function(g){if(g.id===gid) r=g});return r}
+function dtItemHTML(g,i){
+  var lb=i.done?"Bỏ đánh dấu":"Đánh dấu đã xong";
+  return '<div class="dt-item'+(i.done?' is-done':'')+'"><button class="ptick'+(i.done?' on':'')+'" data-dtg="'+esc(g.id)+'" data-dti="'+esc(i.id)+'" title="'+lb+'" aria-label="'+lb+'">'+(i.done?"✓":"")+'</button>'
+    +'<div style="flex:1;min-width:0"><div class="row between"><span class="nm">'+esc(i.name)+'</span>'+(i.amount?'<b style="white-space:nowrap">'+money(i.amount)+'</b>':'')+'</div>'
+    +(i.note?'<div class="n">'+esc(i.note)+'</div>':'')
+    +'</div><button class="btn sm ghost" data-dtiedit="'+esc(g.id)+'|'+esc(i.id)+'">Sửa</button></div>';
+}
+function dtGroupHTML(g){
+  var n=g.items.length, d=g.items.filter(function(i){return i.done}).length;
+  var h='<div class="card">'
+    +'<div class="row between" style="align-items:flex-start;gap:8px"><div style="min-width:0"><h2 style="margin:0">'+esc(g.name)+'</h2>'+(g.note?'<div class="hint">'+esc(g.note)+'</div>':'')+'</div>'
+    +'<div style="text-align:right;white-space:nowrap"><b>'+money(dtOpenSum(g))+'</b><div class="hint">'+d+'/'+n+' xong</div></div></div>';
+  g.items.forEach(function(i){h+=dtItemHTML(g,i)});
+  h+='<div class="btns"><button class="btn sm ghost" data-dtgedit="'+esc(g.id)+'">Sửa nhóm</button><button class="btn sm soft" data-dtadd="'+esc(g.id)+'">+ Thêm khoản</button></div></div>';
+  return h;
 }
 function dtHTML(){
-  var all=S.dutinh||[], open=all.filter(function(p){return !p.done}), dn=all.filter(function(p){return p.done});
-  var total=open.reduce(function(a,p){return a+(p.amount||0)},0);
+  var all=S.dutinh||[], open=all.filter(function(g){return !dtGroupDone(g)}), dn=all.filter(dtGroupDone);
+  var total=open.reduce(function(a,g){return a+dtOpenSum(g)},0), n=0, nd=0;
+  all.forEach(function(g){n+=g.items.length; nd+=g.items.filter(function(i){return i.done}).length});
   var h='<div class="grid stats" style="grid-template-columns:repeat(2,1fr)">';
   h+='<div class="stat"><div class="l">Còn dự tính</div><div class="v">'+money(total)+'</div><div class="s">không tính vào chi tiêu</div></div>';
-  h+='<div class="stat"><div class="l">Đã xong</div><div class="v">'+dn.length+'/'+all.length+'</div><div class="s">'+(open.length?open.length+" mục còn lại":"đã làm xong hết")+'</div></div></div>';
-  h+='<div class="card"><h2>📋 Dự tính chi tiêu</h2>';
-  if(!open.length) h+='<div class="empty"><div class="big">📋</div>'+(all.length?"Đã xong hết các mục dự tính.":"Chưa có dự tính nào.<br>Bấm nút + để thêm, ví dụ: tiệc tốt nghiệp, áo dài, chụp ảnh.")+'</div>';
-  open.forEach(function(p){h+=dtItemHTML(p)});
-  h+='</div>';
+  h+='<div class="stat"><div class="l">Đã xong</div><div class="v">'+nd+'/'+n+'</div><div class="s">khoản đã làm</div></div></div>';
+  if(!open.length) h+='<div class="card"><div class="empty"><div class="big">📋</div>'+(all.length?"Đã xong hết các nhóm dự tính.":"Chưa có dự tính nào.<br>Bấm nút + để tạo nhóm, ví dụ: Tốt nghiệp, rồi thêm từng khoản bên trong.")+'</div></div>';
+  open.forEach(function(g){h+=dtGroupHTML(g)});
   if(dn.length){
-    h+='<div class="card"><button class="plan-toggle" data-ptoggle>'+(S.dtOpen?"▾":"▸")+' ✅ Đã xong ('+dn.length+')</button>';
-    if(S.dtOpen) dn.forEach(function(p){h+=dtItemHTML(p)});
+    h+='<div class="card"><button class="plan-toggle" data-dttoggle>'+(S.dtOpen?"▾":"▸")+' ✅ Đã xong ('+dn.length+' nhóm)</button>';
+    if(S.dtOpen) dn.forEach(function(g){h+=dtGroupHTML(g)});
     h+='</div>';
   }
   return h;
 }
 function bindDt(){
-  document.querySelectorAll("[data-pdone]").forEach(function(b){b.onclick=function(){toggleDt(b.dataset.pdone)}});
-  document.querySelectorAll("[data-pledit]").forEach(function(b){b.onclick=function(){openDtForm(b.dataset.pledit)}});
-  var t=document.querySelector("[data-ptoggle]"); if(t) t.onclick=function(){S.dtOpen=!S.dtOpen; render()};
+  document.querySelectorAll("[data-dtg]").forEach(function(b){b.onclick=function(){toggleDt(b.dataset.dtg,b.dataset.dti)}});
+  document.querySelectorAll("[data-dtiedit]").forEach(function(b){var p=b.dataset.dtiedit.split("|");b.onclick=function(){openDtItemForm(p[0],p[1])}});
+  document.querySelectorAll("[data-dtadd]").forEach(function(b){b.onclick=function(){openDtItemForm(b.dataset.dtadd,null)}});
+  document.querySelectorAll("[data-dtgedit]").forEach(function(b){b.onclick=function(){openDtForm(b.dataset.dtgedit)}});
+  var t=document.querySelector("[data-dttoggle]"); if(t) t.onclick=function(){S.dtOpen=!S.dtOpen; render()};
 }
-function toggleDt(id){
-  var p=null; (S.dutinh||[]).forEach(function(x){if(x.id===id) p=x});
-  if(!p) return;
-  p.done=!p.done;   // đổi trước, saveCats sẽ lưu mốc hoàn tác từ trạng thái trước đó
-  saveCats((p.done?"Đánh dấu xong “":"Bỏ đánh dấu “")+p.name+"”");
+function toggleDt(gid,iid){
+  var g=dtFind(gid), it=null; if(g) g.items.forEach(function(i){if(i.id===iid) it=i});
+  if(!it) return;
+  it.done=!it.done;   // đổi trước, saveCats sẽ lưu mốc hoàn tác từ trạng thái trước đó
+  saveCats((it.done?"Đánh dấu xong “":"Bỏ đánh dấu “")+it.name+"”");
   render();
 }
+
+// Form nhóm (tạo / sửa / xoá nhóm)
 var DT=null;
-function openDtForm(id){
-  var ex=null; if(id) (S.dutinh||[]).forEach(function(p){if(p.id===id) ex=p});
-  DT={k:getK(),id:id||null,name:ex?ex.name:"",amount:ex?ex.amount||0:0,note:ex?ex.note||"":""};
-  drawDtForm(); $("#modal").classList.add("on");
-  setTimeout(function(){var a=$("#pln");if(a&&!id)a.focus()},50);
+function openDtForm(gid){
+  var g=gid?dtFind(gid):null;
+  DT={kind:"group",id:g?g.id:null,name:g?g.name:"",note:g?g.note||"":""};
+  drawDtGroupForm(); $("#modal").classList.add("on");
+  setTimeout(function(){var a=$("#dtn");if(a&&!g)a.focus()},50);
 }
-function keepDt(){
-  var n=$("#pln"),a=$("#pla"),t=$("#plt"),k=$("#plk");
-  if(k) DT.k=k.checked; if(n) DT.name=n.value; if(t) DT.note=t.value;
-  if(a){var v=parseAmount(a.value,DT.k);DT.amount=isFinite(v)&&v>0?v:0}
-}
-function drawDtForm(){
-  var h='<h3>'+(DT.id?"Sửa dự tính":"Thêm dự tính")+'</h3>';
-  h+='<label class="f">Khoản dự tính</label><input id="pln" class="in" maxlength="80" placeholder="vd: Tiệc tốt nghiệp" value="'+esc(DT.name)+'">';
-  h+='<label class="f">Số tiền dự kiến <span style="font-weight:400;color:var(--mute)">(có thể để trống)</span></label><input id="pla" class="in amt" inputmode="text" autocomplete="off" placeholder="vd: 2tr hoặc 500k" value="'+(DT.amount?fmt.format(DT.amount):"")+'"><div class="hint" id="plh">'+HINT+'</div>';
-  h+='<label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-size:12px;color:var(--mute)"><input type="checkbox" id="plk" style="margin-top:2px"'+(DT.k?" checked":"")+'> <span>Số không ghi đơn vị tính là <b>nghìn đồng</b></span></label>';
-  h+='<label class="f">Ghi chú</label><textarea id="plt" class="in" rows="3" style="resize:vertical;line-height:1.5" placeholder="vd: áo dài, chụp ảnh, đặt bàn">'+esc(DT.note)+'</textarea>';
-  h+='<div class="actions">'+(DT.id?'<button class="btn ghost" id="pldel" style="flex:.5;color:#d1495b">Xoá</button>':'')+'<button class="btn soft" id="plcancel">Huỷ</button><button class="btn" id="plsave">Lưu</button></div>';
+function drawDtGroupForm(){
+  var h='<h3>'+(DT.id?"Sửa nhóm dự tính":"Thêm nhóm dự tính")+'</h3>';
+  h+='<label class="f">Tên nhóm</label><input id="dtn" class="in" maxlength="80" placeholder="vd: Tốt nghiệp" value="'+esc(DT.name)+'">';
+  h+='<label class="f">Ghi chú</label><textarea id="dtt" class="in" rows="2" style="resize:vertical;line-height:1.5" placeholder="vd: tháng 6, cả nhà đi">'+esc(DT.note)+'</textarea>';
+  h+='<div class="actions">'+(DT.id?'<button class="btn ghost" id="dtdel" style="flex:.5;color:#d1495b">Xoá nhóm</button>':'')+'<button class="btn soft" id="dtcancel">Huỷ</button><button class="btn" id="dtsave">Lưu</button></div>';
   $("#sheet").innerHTML=h;
-  function live(){var v=parseAmount($("#pla").value,$("#plk").checked);var e=$("#plh");e.style.color="";e.textContent=isFinite(v)&&v>0?"= "+money(v):HINT}
-  $("#pla").addEventListener("input",live);
-  $("#plk").addEventListener("change",function(){DT.k=this.checked;try{localStorage.setItem('sgc-k',DT.k?'1':'0')}catch(e){}live()});
-  $("#plcancel").onclick=closeModal;
-  if($("#pldel")) $("#pldel").onclick=function(){
-    if(this.dataset.sure){S.dutinh=S.dutinh.filter(function(x){return x.id!==DT.id});saveCats("Xoá dự tính");closeModal();toast("Đã xoá")}
+  $("#dtcancel").onclick=closeModal;
+  if($("#dtdel")) $("#dtdel").onclick=function(){
+    if(this.dataset.sure){S.dutinh=S.dutinh.filter(function(x){return x.id!==DT.id});saveCats("Xoá nhóm dự tính");closeModal();toast("Đã xoá")}
+    else{this.dataset.sure=1;this.textContent="Chắc chắn? (xoá cả các khoản)"}
+  };
+  $("#dtsave").onclick=function(){
+    var nm=$("#dtn").value.trim();
+    if(!nm){$("#dtn").focus();toast("Hãy nhập tên nhóm");return}
+    var note=$("#dtt").value.trim();
+    if(DT.id){var g=dtFind(DT.id); if(g){g.name=nm;g.note=note}}
+    else S.dutinh.push({id:uid(),name:nm,note:note,items:[]});
+    saveCats(DT.id?"Sửa nhóm dự tính":"Thêm nhóm dự tính"); closeModal(); toast("Đã lưu ✓");
+  };
+}
+
+// Form khoản trong nhóm (thêm / sửa / xoá khoản)
+function openDtItemForm(gid,iid){
+  var g=dtFind(gid), it=null; if(g&&iid) g.items.forEach(function(i){if(i.id===iid) it=i});
+  DT={kind:"item",gid:gid,id:it?it.id:null,name:it?it.name:"",amount:it?it.amount||0:0,note:it?it.note||"":"",k:getK()};
+  drawDtItemForm(); $("#modal").classList.add("on");
+  setTimeout(function(){var a=$("#dtn");if(a&&!it)a.focus()},50);
+}
+function drawDtItemForm(){
+  var h='<h3>'+(DT.id?"Sửa khoản":"Thêm khoản vào nhóm")+'</h3>';
+  h+='<label class="f">Khoản chi</label><input id="dtn" class="in" maxlength="80" placeholder="vd: Áo dài" value="'+esc(DT.name)+'">';
+  h+='<label class="f">Số tiền dự kiến <span style="font-weight:400;color:var(--mute)">(có thể để trống)</span></label><input id="dta" class="in amt" inputmode="text" autocomplete="off" placeholder="vd: 2tr hoặc 500k" value="'+(DT.amount?fmt.format(DT.amount):"")+'"><div class="hint" id="dth">'+HINT+'</div>';
+  h+='<label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-size:12px;color:var(--mute)"><input type="checkbox" id="dtk" style="margin-top:2px"'+(DT.k?" checked":"")+'> <span>Số không ghi đơn vị tính là <b>nghìn đồng</b></span></label>';
+  h+='<label class="f">Ghi chú</label><textarea id="dtt" class="in" rows="2" style="resize:vertical;line-height:1.5" placeholder="vd: thuê ở tiệm">'+esc(DT.note)+'</textarea>';
+  h+='<div class="actions">'+(DT.id?'<button class="btn ghost" id="dtdel" style="flex:.5;color:#d1495b">Xoá</button>':'')+'<button class="btn soft" id="dtcancel">Huỷ</button><button class="btn" id="dtsave">Lưu</button></div>';
+  $("#sheet").innerHTML=h;
+  function live(){var v=parseAmount($("#dta").value,$("#dtk").checked);var e=$("#dth");e.style.color="";e.textContent=isFinite(v)&&v>0?"= "+money(v):HINT}
+  $("#dta").addEventListener("input",live);
+  $("#dtk").addEventListener("change",function(){DT.k=this.checked;try{localStorage.setItem('sgc-k',DT.k?'1':'0')}catch(e){}live()});
+  $("#dtcancel").onclick=closeModal;
+  if($("#dtdel")) $("#dtdel").onclick=function(){
+    if(this.dataset.sure){var g=dtFind(DT.gid); if(g) g.items=g.items.filter(function(i){return i.id!==DT.id}); saveCats("Xoá khoản"); closeModal(); toast("Đã xoá")}
     else{this.dataset.sure=1;this.textContent="Chắc chắn?"}
   };
-  $("#plsave").onclick=function(){
-    keepDt();
-    var nm=DT.name.trim();
-    if(!nm){$("#plh").textContent="Hãy nhập tên khoản dự tính";$("#plh").style.color="#d1495b";$("#pln").focus();return}
-    var old=null; if(DT.id) (S.dutinh||[]).forEach(function(x){if(x.id===DT.id) old=x});
-    var item={id:DT.id||uid(),name:nm,amount:DT.amount||0,note:DT.note.trim(),done:old?!!old.done:false};
-    if(DT.id) S.dutinh=S.dutinh.map(function(x){return x.id===DT.id?item:x}); else S.dutinh.push(item);
-    saveCats(DT.id?"Sửa dự tính":"Thêm dự tính"); closeModal(); toast("Đã lưu ✓");
+  $("#dtsave").onclick=function(){
+    var nm=$("#dtn").value.trim();
+    if(!nm){$("#dth").textContent="Hãy nhập tên khoản";$("#dth").style.color="#d1495b";$("#dtn").focus();return}
+    var v=parseAmount($("#dta").value,$("#dtk").checked), amt=isFinite(v)&&v>0?v:0;
+    var note=$("#dtt").value.trim();
+    var g=dtFind(DT.gid); if(!g) return;
+    if(DT.id) g.items.forEach(function(i){if(i.id===DT.id){i.name=nm;i.amount=amt;i.note=note}});
+    else g.items.push({id:uid(),name:nm,amount:amt,note:note,done:false});
+    saveCats(DT.id?"Sửa khoản":"Thêm khoản"); closeModal(); toast("Đã lưu ✓");
   };
 }
 
