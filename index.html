@@ -1154,7 +1154,9 @@ function plansHomeHTML(){
       h+='<div class="bar" style="height:7px;margin:4px 0 0;background:rgba(255,255,255,.85)"><i class="'+cls+'" style="width:'+pct+'%;'+(cls?'':'background:'+col.ac)+'"></i></div></div>';
     });
     var ol=planOutList(p), out=ol.reduce(function(a,x){return a+x.amount},0), outBu=ol.reduce(function(a,x){return a+(x.chg?x.amount:0)},0);
+    var phLeft=planned-usedIn;
     h+='<div class="row between" style="margin-top:12px;padding-top:8px;border-top:1px dashed '+col.bd+';font-size:13px"><span>Tổng kế hoạch <b>'+money(planned)+'</b></span><span class="'+(usedIn>planned?"neg":"")+'">Đã tiêu <b>'+money(usedIn)+'</b></span></div>';
+    h+='<div class="row between" style="margin-top:4px;font-size:13px"><span>Còn lại của giai đoạn</span><span class="'+(phLeft<0?"neg":"")+'" style="font-weight:800;color:'+(phLeft<0?"":col.tx)+'">'+(phLeft<0?"vượt ":"")+money(Math.abs(phLeft))+'</span></div>';
     if(out>0) h+='<div class="hint planout" data-k="'+p.k+'" role="button" tabindex="0" style="color:#d1495b;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">⚠ Chi ngoài kế hoạch trong giai đoạn này: <b>'+money(out)+'</b>'+(outBu?' <span style="color:var(--mute)">(đã bù '+money(outBu)+')</span>':'')+' <span style="font-weight:800">· Xem chi tiết ›</span></div>';
     h+='</div>';
   });
