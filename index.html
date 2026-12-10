@@ -113,6 +113,7 @@ label.f{display:block;font-size:12px;font-weight:800;color:var(--wine);margin:10
 .pitem{background:#fff;border:1px dashed #e3c97a;border-radius:14px;padding:10px 12px;margin-bottom:8px}
 .pitem .nm{font-weight:800;font-size:14px}
 .dt-item{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px dashed var(--line)}
+.dt-item.paid .nm,.dt-item.paid b{text-decoration:line-through;color:var(--mute)}
 .card.is-done .dt-title{text-decoration:line-through;color:var(--mute)}
 .ptick{flex:none;width:26px;height:26px;border-radius:50%;border:2px solid var(--pink-d);background:#fff;color:#fff;font-weight:900;font-size:14px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;margin-top:1px}
 .ptick.on{background:var(--wine);border-color:var(--wine)}
@@ -1545,15 +1546,28 @@ function drawPendForm(){
 // Tiền ở đây KHÔNG ghi vào Nhật ký và KHÔNG tính vào chi tiêu.
 function dtMigrate(list){
   return (list||[]).map(function(g){
-    if(g.items) return {id:g.id,name:g.name,note:g.note||"",done:!!g.done,items:g.items.map(function(i){return {id:i.id,name:i.name,amount:i.amount||0,note:i.note||""}})};
+    if(g.items) return {id:g.id,name:g.name,note:g.note||"",done:!!g.done,items:g.items.map(function(i){return {id:i.id,name:i.name,amount:i.amount||0,note:i.note||"",done:!!i.done}})};
     // bản ghi cũ (một dòng = một khoản)
-    return {id:g.id,name:g.name,note:g.note||"",done:!!g.done,items:[{id:g.id+"-1",name:g.name,amount:g.amount||0,note:""}]};
+    return {id:g.id,name:g.name,note:g.note||"",done:!!g.done,items:[{id:g.id+"-1",name:g.name,amount:g.amount||0,note:"",done:!!g.done}]};
   });
 }
-function dtOpenSum(g){return g.done?0:g.items.reduce(function(a,i){return a+(i.amount||0)},0)}
+// Còn dự tính = tổng các khoản chưa thanh toán (khoản đã tick không tính nữa)
+function dtOpenSum(g){return g.done?0:g.items.reduce(function(a,i){return a+(i.done?0:(i.amount||0))},0)}
+// Tick/bỏ tick một khoản đã thanh toán. Khi mọi khoản đã tick thì nhóm chuyển sang "Đã xong".
+function toggleDtItem(gid,iid){
+  var g=dtFind(gid); if(!g) return;
+  var it=null; g.items.forEach(function(i){if(i.id===iid) it=i});
+  if(!it) return;
+  it.done=!it.done;
+  g.done=g.items.length>0&&g.items.every(function(i){return i.done});
+  saveCats((it.done?"Đã thanh toán “":"Bỏ đánh dấu “")+it.name+"”");
+  render();
+}
 function dtFind(gid){var r=null;(S.dutinh||[]).forEach(function(g){if(g.id===gid) r=g});return r}
 function dtItemHTML(g,i){
-  return '<div class="dt-item"><div style="flex:1;min-width:0"><div class="row between"><span class="nm">'+esc(i.name)+'</span>'+(i.amount?'<b style="white-space:nowrap">'+money(i.amount)+'</b>':'')+'</div>'
+  var lb=i.done?"Bỏ đánh dấu đã thanh toán":"Đánh dấu đã thanh toán";
+  return '<div class="dt-item'+(i.done?' paid':'')+'"><button class="ptick'+(i.done?' on':'')+'" data-dtitick="'+esc(g.id)+'|'+esc(i.id)+'" title="'+lb+'" aria-label="'+lb+'">'+(i.done?"✓":"")+'</button>'
+    +'<div style="flex:1;min-width:0"><div class="row between"><span class="nm">'+esc(i.name)+'</span>'+(i.amount?'<b style="white-space:nowrap">'+money(i.amount)+'</b>':'')+'</div>'
     +(i.note?'<div class="n">'+esc(i.note)+'</div>':'')
     +'</div><button class="btn sm ghost" data-dtiedit="'+esc(g.id)+'|'+esc(i.id)+'">Sửa</button></div>';
 }
@@ -1562,7 +1576,7 @@ function dtGroupHTML(g){
   var h='<div class="card'+(g.done?' is-done':'')+'">'
     +'<div class="row" style="align-items:flex-start;gap:10px"><button class="ptick'+(g.done?' on':'')+'" data-dtdone="'+esc(g.id)+'" title="'+lb+'" aria-label="'+lb+'">'+(g.done?"✓":"")+'</button>'
     +'<div style="flex:1;min-width:0"><div class="row between" style="align-items:flex-start;gap:8px"><h2 class="dt-title" style="margin:0">'+esc(g.name)+'</h2><b style="white-space:nowrap">'+money(dtOpenSum(g))+'</b></div>'
-    +(g.note?'<div class="hint">'+esc(g.note)+'</div>':'')+'<div class="hint">'+g.items.length+' khoản</div></div></div>';
+    +(g.note?'<div class="hint">'+esc(g.note)+'</div>':'')+'<div class="hint">'+g.items.length+' khoản'+(g.items.length?' · đã thanh toán '+g.items.filter(function(i){return i.done}).length+'/'+g.items.length:'')+'</div></div></div>';
   g.items.forEach(function(i){h+=dtItemHTML(g,i)});
   h+='<div class="btns"><button class="btn sm ghost" data-dtgedit="'+esc(g.id)+'">Sửa nhóm</button><button class="btn sm soft" data-dtadd="'+esc(g.id)+'">+ Thêm khoản</button></div></div>';
   return h;
@@ -1584,6 +1598,7 @@ function dtHTML(){
 }
 function bindDt(){
   document.querySelectorAll("[data-dtdone]").forEach(function(b){b.onclick=function(){toggleDtGroup(b.dataset.dtdone)}});
+  document.querySelectorAll("[data-dtitick]").forEach(function(b){var p=b.dataset.dtitick.split("|");b.onclick=function(){toggleDtItem(p[0],p[1])}});
   document.querySelectorAll("[data-dtiedit]").forEach(function(b){var p=b.dataset.dtiedit.split("|");b.onclick=function(){openDtItemForm(p[0],p[1])}});
   document.querySelectorAll("[data-dtadd]").forEach(function(b){b.onclick=function(){openDtItemForm(b.dataset.dtadd,null)}});
   document.querySelectorAll("[data-dtgedit]").forEach(function(b){b.onclick=function(){openDtForm(b.dataset.dtgedit)}});
