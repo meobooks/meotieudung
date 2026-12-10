@@ -760,6 +760,8 @@ function homeHTML(){
   h+='<div class="stat"><div class="l">Đã tiêu</div><div class="v">'+money(s.exp)+'</div><div class="s">'+s.es.filter(function(e){return e.type!=="income"&&spendAmt(e)>0}).length+' khoản</div></div>';
   h+='<div class="stat hl"><div class="l">Còn lại</div><div class="v '+(left<0?"neg":"")+'">'+money(left)+'</div><div class="s">ngân sách − chi</div></div>';
   h+='<div class="stat"><div class="l">Ngân sách</div><div class="v">'+money(tb)+'</div><div class="s">'+(tb?Math.round(s.exp/tb*100):0)+'% đã dùng</div></div>';
+  var thuMinusBudget=s.inc-tb;
+  h+='<div class="stat"><div class="l">Thu − ngân sách</div><div class="v '+(thuMinusBudget<0?"neg":"")+'">'+money(thuMinusBudget)+'</div><div class="s">thu − ngân sách</div></div>';
   h+='</div>';
 
   h+='<div class="card"><h2>Chi theo tuần</h2><div class="weeks">';
