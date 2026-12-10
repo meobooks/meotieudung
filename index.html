@@ -752,12 +752,13 @@ function render(){
 }
 
 function homeHTML(){
-  var s=summary(), left=s.inc-s.exp;
+  var s=summary();
+  var tb=monthCats().reduce(function(a,c){return a+budgetFor(c)},0);
+  var left=tb-s.exp;
   var h='<div class="grid stats">';
   h+='<div class="stat"><div class="l">Tổng thu</div><div class="v">'+money(s.inc)+'</div><div class="s">'+INCOME_SRC.map(function(k){return k+": "+short(s.bySrc[k]||0)}).join(" · ")+'</div></div>';
   h+='<div class="stat"><div class="l">Đã tiêu</div><div class="v">'+money(s.exp)+'</div><div class="s">'+s.es.filter(function(e){return e.type!=="income"&&spendAmt(e)>0}).length+' khoản</div></div>';
-  h+='<div class="stat hl"><div class="l">Còn lại</div><div class="v '+(left<0?"neg":"")+'">'+money(left)+'</div><div class="s">thu − chi</div></div>';
-  var tb=monthCats().reduce(function(a,c){return a+budgetFor(c)},0);
+  h+='<div class="stat hl"><div class="l">Còn lại</div><div class="v '+(left<0?"neg":"")+'">'+money(left)+'</div><div class="s">ngân sách − chi</div></div>';
   h+='<div class="stat"><div class="l">Ngân sách</div><div class="v">'+money(tb)+'</div><div class="s">'+(tb?Math.round(s.exp/tb*100):0)+'% đã dùng</div></div>';
   h+='</div>';
 
